@@ -4,7 +4,7 @@ Tags: affiliatewp, affiliates, payouts, chip send, malaysia
 Requires at least: 7.1
 Tested up to: 7.1
 Requires PHP: 7.1
-Stable tag: 1.2.1
+Stable tag: 1.2.2
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -60,13 +60,10 @@ In the CHIP portal under Control → Settings → Applications. The secret key i
 
 == Changelog ==
 
-= 1.2.1 =
-* Fixed: requests are now signed with CHIP Send's checksum version 2, which covers the method, path, body, epoch and a single-use nonce. Version 1 signed only the epoch and API key, so a checksum captured from one call could be replayed on another; CHIP keeps v1 only for migration. Sites that must stay on v1 can pin it with the `chip_affiliatewp_checksum_version` filter.
-* Fixed: a 429 from CHIP Send is now honoured instead of repeatedly collected. The wait from `Retry-After` (or `data.retry_after`) is remembered for that endpoint, so further calls fail fast with "Retry in N seconds" until the window clears. Payout retries used to burn their attempts against a rate limit that clears on its own.
-* Added: when the last budget allocation expired, the Balance panel now says why — the settlement balance no longer covered the amount, the 12:00 PM (MYT) approval cut-off passed, or a newer request replaced it — using the `expiry_reason` CHIP added to the send limit object.
-* Changed: the test harness covers the published checksum version 2 vector, the nonce rules, the 429 handling and the expiry reasons (1193 checks).
+= 1.2.2 =
+* Changed: checksum version 1 is gone. Every request is signed with version 2 only, so the `chip_affiliatewp_checksum_version` filter added in 1.2.1 no longer exists. Nothing needs to be done on an existing install — v2 has been the default since 1.2.1 and no released version ever told a site to pin v1.
 
 == Upgrade Notice ==
 
-= 1.2.1 =
-Signs every request with CHIP Send's checksum version 2 (single-use nonce, request bound to the body and path), honours 429 rate limits instead of burning retries against them, and explains an expired budget allocation in the Balance panel. Update before CHIP retires v1 signing.
+= 1.2.2 =
+Ships checksum version 2 only: every request is bound to its method, path, body and a single-use nonce. No action needed if you updated to 1.2.1; the v1 fallback filter is simply gone.
