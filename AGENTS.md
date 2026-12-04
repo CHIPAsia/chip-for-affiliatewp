@@ -39,7 +39,7 @@ functions, all prefixed `chip_affiliatewp_`.
 | File | Responsibility |
 |---|---|
 | `chip-affiliatewp-functions.php` | Shared helpers (array access, safe substring, UTC timestamp parsing, currency lookup, money formatting, receipt-URL validation, WP_Error HTTP-status extraction). |
-| `class-chip-affiliatewp-api.php` | CHIP Send API client. Every request carries an `epoch` header and an HMAC-SHA512 `checksum` of `"{epoch}{api_key}"` signed with the API secret. Base URL switches between `https://api.chip-in.asia/api` (live) and `https://staging-api.chip-in.asia/api` (test mode). |
+| `class-chip-affiliatewp-api.php` | CHIP Send API client. Every request is signed with checksum **version 2**: headers `epoch`, `nonce`, `checksum-version: 2` and an HMAC-SHA512 `checksum` over the seven-line signing string `v2 / method / path+query / SHA256(body) / epoch / nonce / api_key`. Version 1 (`HMAC(secret, "{epoch}{api_key}")`) is legacy and only reachable through the `chip_affiliatewp_checksum_version` filter. A `429` is remembered for `Retry-After` seconds so calls fail fast instead of hammering. Base URL switches between `https://api.chip-in.asia/api` (live) and `https://staging-api.chip-in.asia/api` (test mode). |
 | `class-chip-affiliatewp-account.php` | Account balance and budget allocation: reads `current_balance` / `convertible_balance_from_statement` / `settlement_convert_approvals_count`, cached in a transient (5 min success, 2 min failure), and requests a conversion via `POST /send/send_limits`. |
 | `class-chip-affiliatewp-bank-accounts.php` | Affiliate bank details (Edit Affiliate screen fields + save hook) and CHIP Send bank-account sync. The bank-account ID is cached in affiliate user meta against a fingerprint of the details; the reference is derived from digits only, so `1234-567 890` and `1234567890` resolve to one account. |
 | `class-chip-affiliatewp-payouts.php` | Payout state machine: submit (advisory-locked), instruction adoption on duplicate-reference rejection, state application (`completed`→paid, `rejected/deleted`→failed + referrals unpaid), scheduled requery, hourly sweep, batch fan-out (one Action Scheduler action per payout, staggered 5s). Payout state lives in payout meta (`chip_payout_data`), not the description column. |
@@ -102,7 +102,7 @@ The real endpoint still verifies the CHIP RSA signature on every delivery.
 php -f tests/test-harness.php
 ```
 
-Standalone stub harness (no WordPress needed): 1156 checks covering checksum
+Standalone stub harness (no WordPress needed): 1193 checks covering checksum
 signing, amount formatting, webhook signature verification (valid, tampered,
 missing), webhook reset ownership, payout state transitions,
 idempotency/replay, failed-payout healing, eligibility re-checks, currency
