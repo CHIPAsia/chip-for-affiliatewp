@@ -1206,21 +1206,6 @@ check( 'the signed path includes the /api prefix', 0 === strpos( $sent_path, '/a
 check( 'bearer = api key', $req['headers']['Authorization'] === 'Bearer e0645c9e-fcf2-4f29-a327-202f7ed3d969' );
 check( 'staging base url', false !== strpos( $req['url'], 'staging-api.chip-in.asia/api/send/accounts' ) );
 
-echo "\n== Test 1b: a legacy site can pin checksum version 1 ==\n";
-reset_state();
-$GLOBALS['__filters']['chip_affiliatewp_checksum_version'] = array(
-	function () {
-		return 1;
-	},
-);
-$GLOBALS['__http_queue'][] = array( 'match' => '/send/accounts', 'code' => 200, 'body' => array( 'ok' => true ) );
-chip_affiliatewp_request( 'GET', '/send/accounts' );
-$legacy = $GLOBALS['__http_log'][0];
-$expect_v1 = hash_hmac( 'sha512', (string) $legacy['headers']['epoch'] . 'e0645c9e-fcf2-4f29-a327-202f7ed3d969', 'a118729e-4243-4145-83b3-0b8cb213fe8e' );
-check( 'the pinned version signs v1', hash_equals( $expect_v1, (string) $legacy['headers']['checksum'] ) );
-check( 'the pinned version sends no checksum-version header', ! isset( $legacy['headers']['checksum-version'] ) );
-$GLOBALS['__filters']['chip_affiliatewp_checksum_version'] = array();
-
 echo "\n== Test 2: mode switching ==\n";
 reset_state();
 $GLOBALS['__options']['chip_test_mode']      = 0;
@@ -9101,20 +9086,6 @@ check(
 check(
 	'a re-serialised body breaks the vector',
 	! hash_equals( $v2_expected, chip_affiliatewp_checksum_v2( 'POST', '/api/send/send_instructions', '{"amount": 10, "reference": "INV-001"}', $v2_epoch, $v2_nonce, $v2_api_key, $v2_secret ) )
-);
-
-check(
-	'the legacy v1 scheme does not reproduce the v2 vector',
-	! hash_equals( $v2_expected, chip_affiliatewp_checksum_v1( $v2_epoch, $v2_api_key, $v2_secret ) )
-);
-
-// The v1 vector from the legacy section still reproduces, so a pinned site is safe.
-check(
-	'the published v1 checksum vector still reproduces',
-	hash_equals(
-		'45bee62dba8087ab1e7e767d92f8d6e26f8bd19ee5fd2fef6386bb9425976498a86ffdbddb7a49919998e993c20626196ea652320f438a9528d2b8c9d19ec266',
-		chip_affiliatewp_checksum_v1( '1689826456', $v2_api_key, $v2_secret )
-	)
 );
 
 /*

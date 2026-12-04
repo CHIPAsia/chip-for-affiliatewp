@@ -157,37 +157,6 @@ function chip_affiliatewp_signing_path( $url ) {
 }
 
 /**
- * Returns the checksum version to sign a request with.
- *
- * Version 2 (method, path, body digest, epoch, nonce, API key) is the current
- * scheme; version 1 is legacy. The filter exists so a site that has to stay on
- * v1 for a pinned CHIP deployment can flip back without shipping new code.
- *
- * @param string $path API path, for diagnostics.
- * @return int 1 or 2.
- */
-function chip_affiliatewp_checksum_version( $path = '' ) {
-	$version = (int) apply_filters( 'chip_affiliatewp_checksum_version', 2, $path );
-
-	return 1 === $version ? 1 : 2;
-}
-
-/**
- * Checksum version 1: HMAC-SHA512 over "<epoch><api_key>".
- *
- * Legacy only - it does not sign the request, so a captured checksum can be
- * replayed on a different call inside the epoch window.
- *
- * @param string $epoch    Unix timestamp.
- * @param string $api_key  API key.
- * @param string $secret   API secret.
- * @return string Hex digest.
- */
-function chip_affiliatewp_checksum_v1( $epoch, $api_key, $secret ) {
-	return hash_hmac( 'sha512', (string) $epoch . (string) $api_key, (string) $secret );
-}
-
-/**
  * Builds the version 2 signing string.
  *
  * Seven lines joined with "\n" and no trailing newline:
@@ -295,10 +264,12 @@ function chip_affiliatewp_rate_limit_transient_key( $method, $path ) {
 /**
  * Sends a signed request to the CHIP Send API.
  *
- * Every request is signed with checksum version 2: HMAC-SHA512 of
- * "v2, method, path+query, SHA256(body), epoch, nonce, api key". The body is
- * serialised once and both hashed and sent, so the bytes that were signed are
- * the bytes CHIP receives - re-encoding after signing would break the digest.
+ * Every request is signed with checksum version 2 and only version 2:
+ * HMAC-SHA512 of "v2, method, path+query, SHA256(body), epoch, nonce, api key".
+ * The body is serialised once and both hashed and sent, so the bytes that were
+ * signed are the bytes CHIP receives - re-encoding after signing would break
+ * the digest. The version-1 scheme (which signed only the epoch and API key,
+ * and was therefore replayable) is gone.
  *
  * @param string      $method HTTP method, "GET" or "POST".
  * @param string      $path   API path beginning with a slash, e.g. "/send/send_instructions".
@@ -356,21 +327,17 @@ function chip_affiliatewp_request( $method, $path, $body = array(), $query = arr
 		'Content-Type'  => 'application/json',
 	);
 
-	if ( 2 === chip_affiliatewp_checksum_version( $path ) ) {
-		$headers['checksum-version'] = '2';
-		$headers['nonce']            = $nonce;
-		$headers['checksum']         = chip_affiliatewp_checksum_v2(
-			$method,
-			chip_affiliatewp_signing_path( $url ),
-			$body_bytes,
-			$epoch,
-			$nonce,
-			$credentials['api_key'],
-			$credentials['secret_key']
-		);
-	} else {
-		$headers['checksum'] = chip_affiliatewp_checksum_v1( $epoch, $credentials['api_key'], $credentials['secret_key'] );
-	}
+	$headers['checksum-version'] = '2';
+	$headers['nonce']            = $nonce;
+	$headers['checksum']         = chip_affiliatewp_checksum_v2(
+		$method,
+		chip_affiliatewp_signing_path( $url ),
+		$body_bytes,
+		$epoch,
+		$nonce,
+		$credentials['api_key'],
+		$credentials['secret_key']
+	);
 
 	$args = array(
 		'method'  => $method,
