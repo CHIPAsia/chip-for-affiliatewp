@@ -888,6 +888,25 @@ function chip_affiliatewp_render_settings_panel() {
 								</dd>
 							</div>
 						</dl>
+						<?php
+						/*
+						 * An expired budget allocation is the usual reason a merchant
+						 * cannot pay affiliates while a balance still shows: CHIP says
+						 * why on the send limit object, so surface that instead of
+						 * leaving them to guess why the conversion never landed.
+						 */
+						$chip_latest_limit = chip_affiliatewp_get_latest_send_limit( $test_mode ? 'test' : 'live' );
+
+						if ( ! is_wp_error( $chip_latest_limit ) && ! empty( $chip_latest_limit['status'] ) && 'expired' === $chip_latest_limit['status'] ) :
+							affwp_callout(
+								array(
+									'tone'    => 'warning',
+									'heading' => __( 'The last budget allocation expired', 'chip-for-affiliatewp' ),
+									'content' => esc_html( chip_affiliatewp_expiry_reason_label( $chip_latest_limit['expiry_reason'] ) ),
+								)
+							);
+						endif;
+						?>
 						<?php if ( $summary['convertible'] > 0 ) : ?>
 							<p class="mt-4 text-sm text-gray-600">
 								<?php

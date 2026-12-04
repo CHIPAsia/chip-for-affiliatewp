@@ -4,7 +4,7 @@ Tags: affiliatewp, affiliates, payouts, chip send, malaysia
 Requires at least: 7.1
 Tested up to: 7.1
 Requires PHP: 7.1
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -60,18 +60,13 @@ In the CHIP portal under Control → Settings → Applications. The secret key i
 
 == Changelog ==
 
-= 1.2.0 =
-* Security: the settings screen no longer sends your stored CHIP API key and secret to the browser. They were rendered into the page as field values, so anything able to read the response could take them. The fields are blank now, with a note when a value is saved; leaving them blank keeps the current credentials.
-* Security: the "webhook is not reachable" notice no longer includes the webhook URL, which carries this site's private webhook secret.
-* Fixed: resetting the webhook could delete another site's. Ownership was partly decided by the webhook's name, and that name is identical on every install — so a merchant running two sites on one CHIP account had site A's reset remove site B's webhook, and B lost its deliveries with nothing to say why.
-* Fixed: a delivery from the other environment could settle a payout. Instruction ids are unique per CHIP account rather than globally, so the same number exists in test and in live.
-* Fixed: an instruction belonging to a different site on the same CHIP account could settle one of your payouts. Your reference prefix is now required before a reference is trusted.
-* Fixed: a payout could become unresolvable if you changed the reference prefix, or moved the site, after submitting it — it now also recognises the reference it was actually sent under.
-* Fixed: an adopted instruction (one whose submission reply was lost) did not record which environment it came from, so later checks could poll the wrong one.
-* Fixed: cleaning up a replaced bank account could be blocked forever by a payout in the other environment that happened to hold the same account number, leaving the old account registered at CHIP.
-* Fixed: bank accounts are now resolved in the payout's own environment instead of the site-wide setting, and a payout sent from one environment no longer reports the other's credentials.
-* Fixed: deactivating the plugin left scheduled payout checks behind.
+= 1.2.1 =
+* Fixed: requests are now signed with CHIP Send's checksum version 2, which covers the method, path, body, epoch and a single-use nonce. Version 1 signed only the epoch and API key, so a checksum captured from one call could be replayed on another; CHIP keeps v1 only for migration. Sites that must stay on v1 can pin it with the `chip_affiliatewp_checksum_version` filter.
+* Fixed: a 429 from CHIP Send is now honoured instead of repeatedly collected. The wait from `Retry-After` (or `data.retry_after`) is remembered for that endpoint, so further calls fail fast with "Retry in N seconds" until the window clears. Payout retries used to burn their attempts against a rate limit that clears on its own.
+* Added: when the last budget allocation expired, the Balance panel now says why — the settlement balance no longer covered the amount, the 12:00 PM (MYT) approval cut-off passed, or a newer request replaced it — using the `expiry_reason` CHIP added to the send limit object.
+* Changed: the test harness covers the published checksum version 2 vector, the nonce rules, the 429 handling and the expiry reasons (1193 checks).
+
 == Upgrade Notice ==
 
-= 1.2.0 =
-Fixes two ways stored credentials could be exposed, a webhook reset that could delete another site's webhook, and several cases where a payout in one environment could be settled — or stranded — by the other. Recommended for all installs.
+= 1.2.1 =
+Signs every request with CHIP Send's checksum version 2 (single-use nonce, request bound to the body and path), honours 429 rate limits instead of burning retries against them, and explains an expired budget allocation in the Balance panel. Update before CHIP retires v1 signing.

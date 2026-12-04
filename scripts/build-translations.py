@@ -29,6 +29,14 @@ TRANSLATIONS = {
     },
     # --- admin settings ---
     'CHIP Send': 'CHIP Send',
+    # --- CHIP Send API authentication and rate limits ---
+    'CHIP Send is rate limiting this API key. Retry in %d seconds.': 'CHIP Send sedang mengehadkan kadar untuk kunci API ini. Cuba lagi dalam %d saat.',
+    # --- budget allocation expiry ---
+    'The last budget allocation expired': 'Peruntukan bajet terakhir telah tamat tempoh',
+    'CHIP did not provide a reason for the expiry.': 'CHIP tidak memberikan sebab untuk tamat tempoh ini.',
+    'The 12:00 PM (MYT) approval cut-off for that settlement date passed before the last approval arrived.': 'Had masa kelulusan 12:00 tengah hari (MYT) untuk tarikh penyelesaian itu telah berlalu sebelum kelulusan terakhir diterima.',
+    'A newer budget allocation request replaced this one.': 'Permintaan peruntukan bajet yang lebih baharu menggantikan permintaan ini.',
+    'The settlement balance no longer covered the requested amount by the time the last approval arrived.': 'Baki penyelesaian tidak lagi mencukupi untuk jumlah yang diminta apabila kelulusan terakhir diterima.',
     'CHIP Send Payment Method': 'Kaedah Pembayaran CHIP Send',
     'Enable the CHIP Send payout method.': 'Aktifkan kaedah pembayaran CHIP Send.',
     'CHIP Send Test Mode': 'Mod Ujian CHIP Send',

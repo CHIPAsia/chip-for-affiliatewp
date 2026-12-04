@@ -356,6 +356,7 @@ function wp_remote_request( $url, $args ) {
 			return array(
 				'response' => array( 'code' => $entry['code'] ),
 				'body'     => is_string( $entry['body'] ) ? $entry['body'] : json_encode( $entry['body'] ),
+				'headers'  => $entry['headers'] ?? array(),
 			);
 		}
 	}
@@ -369,6 +370,28 @@ function wp_remote_retrieve_response_code( $response ) {
 
 function wp_remote_retrieve_body( $response ) {
 	return is_array( $response ) ? ( $response['body'] ?? '' ) : '';
+}
+
+/**
+ * Stub for wp_remote_retrieve_header().
+ *
+ * The mock queue may carry a `headers` array; CHIP sends Retry-After and
+ * X-RateLimit-* on a 429, and the client reads them to honour the wait.
+ */
+function wp_remote_retrieve_header( $response, $header ) {
+	if ( ! is_array( $response ) || empty( $response['headers'] ) ) {
+		return '';
+	}
+
+	$lookup = strtolower( (string) $header );
+
+	foreach ( $response['headers'] as $name => $value ) {
+		if ( strtolower( (string) $name ) === $lookup ) {
+			return is_array( $value ) ? (string) reset( $value ) : (string) $value;
+		}
+	}
+
+	return '';
 }
 
 function add_query_arg( $args, $url ) {
@@ -1152,30 +1175,51 @@ function reset_state() {
 }
 
 echo "== Test 1: checksum signing matches docs algorithm ==\n";
-// Docs: checksum = HEX(HMAC_SHA512(key = API secret, message = <epoch><api_key>)).
-// Real clock is used, so recompute the expected value for this and the next second.
+// Docs: checksum v2 = HEX(HMAC_SHA512(secret, <the seven-line signing string>)).
 reset_state();
 $GLOBALS['__http_queue'][] = array( 'match' => '/send/accounts', 'code' => 200, 'body' => array( 'ok' => true ) );
 chip_affiliatewp_request( 'GET', '/send/accounts' );
-$req    = $GLOBALS['__http_log'][0];
-$expect = '45bee62dba8087ab1e7e767d92f8d6e26f8bd19ee5fd2fef6386bb9425976498a86ffdbddb7a49919998e993c20626196ea652320f438a9528d2b8c9d19ec266';
-// Verify the docs worked example itself first.
-$docs_epoch  = '1689826456';
-$docs_expect = hash_hmac( 'sha512', $docs_epoch . 'e0645c9e-fcf2-4f29-a327-202f7ed3d969', 'a118729e-4243-4145-83b3-0b8cb213fe8e' );
-check( 'docs worked example reproducible', $docs_expect === $expect );
-// Now verify the request message is exactly epoch + api_key.
-$t0        = (string) time();
-$candidate = false;
-foreach ( array( $t0, (string) ( (int) $t0 + 1 ), (string) ( (int) $t0 - 1 ) ) as $t ) {
-	$exp = hash_hmac( 'sha512', $t . 'e0645c9e-fcf2-4f29-a327-202f7ed3d969', 'a118729e-4243-4145-83b3-0b8cb213fe8e' );
-	if ( $exp === $req['headers']['checksum'] ) {
-		$candidate = true;
-		check( 'epoch header matches signed epoch', $req['headers']['epoch'] === $t );
-	}
-}
-check( 'checksum = HMAC512(secret, epoch+api_key)', $candidate );
+$req = $GLOBALS['__http_log'][0];
+
+// Rebuild the exact signing string from what the client actually sent.
+$sent_path = chip_affiliatewp_signing_path( $req['url'] );
+$sent_body = isset( $req['body'] ) && null !== $req['body'] ? (string) $req['body'] : '';
+$rebuilt   = implode(
+	"\n",
+	array(
+		'v2',
+		strtoupper( (string) $req['method'] ),
+		$sent_path,
+		hash( 'sha256', $sent_body ),
+		(string) $req['headers']['epoch'],
+		(string) $req['headers']['nonce'],
+		'e0645c9e-fcf2-4f29-a327-202f7ed3d969',
+	)
+);
+$expected = hash_hmac( 'sha512', $rebuilt, 'a118729e-4243-4145-83b3-0b8cb213fe8e' );
+
+check( 'checksum = HMAC512(secret, signing string)', hash_equals( $expected, (string) $req['headers']['checksum'] ) );
+check( 'the request advertises checksum-version 2', '2' === (string) ( $req['headers']['checksum-version'] ?? '' ) );
+check( 'the nonce travels as a header', '' !== (string) ( $req['headers']['nonce'] ?? '' ) );
+check( 'the nonce is 16-64 chars of A-Za-z0-9_-', 1 === preg_match( '/^[A-Za-z0-9_-]{16,64}$/', (string) $req['headers']['nonce'] ) );
+check( 'the signed path includes the /api prefix', 0 === strpos( $sent_path, '/api/send/accounts' ) );
 check( 'bearer = api key', $req['headers']['Authorization'] === 'Bearer e0645c9e-fcf2-4f29-a327-202f7ed3d969' );
 check( 'staging base url', false !== strpos( $req['url'], 'staging-api.chip-in.asia/api/send/accounts' ) );
+
+echo "\n== Test 1b: a legacy site can pin checksum version 1 ==\n";
+reset_state();
+$GLOBALS['__filters']['chip_affiliatewp_checksum_version'] = array(
+	function () {
+		return 1;
+	},
+);
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/accounts', 'code' => 200, 'body' => array( 'ok' => true ) );
+chip_affiliatewp_request( 'GET', '/send/accounts' );
+$legacy = $GLOBALS['__http_log'][0];
+$expect_v1 = hash_hmac( 'sha512', (string) $legacy['headers']['epoch'] . 'e0645c9e-fcf2-4f29-a327-202f7ed3d969', 'a118729e-4243-4145-83b3-0b8cb213fe8e' );
+check( 'the pinned version signs v1', hash_equals( $expect_v1, (string) $legacy['headers']['checksum'] ) );
+check( 'the pinned version sends no checksum-version header', ! isset( $legacy['headers']['checksum-version'] ) );
+$GLOBALS['__filters']['chip_affiliatewp_checksum_version'] = array();
 
 echo "\n== Test 2: mode switching ==\n";
 reset_state();
@@ -9013,47 +9057,64 @@ check(
 // And the helper it relies on exists in AffiliateWP.
 check( 'uninstall guards on the core helper', false !== strpos( $uninstall, 'affwp_delete_referral_meta' ) );
 
-echo "\n== Test 122: the request signature matches CHIP Send's published vector ==\n";
+echo "\n== Test 122: the request signature matches CHIP Send's published v2 vector ==\n";
 reset_state();
 
 /*
- * CHIP Send's documentation publishes a worked example: for a given epoch, API
- * key and secret, the checksum is a specific hex string. That is the only
- * external check on the signing implementation - a wrong concatenation order,
- * the wrong hash, or the arguments swapped between key and message all produce
- * a plausible-looking hex string that CHIP rejects with Unauthorized.
+ * CHIP Send's documentation publishes a worked example for checksum version 2:
+ * API key, secret, epoch, nonce, method, path and body all fixed, with the
+ * resulting hex checksum. That is the only external check on the signing
+ * implementation - a wrong line order, a trailing newline, a re-serialised
+ * body or the wrong hash all produce a plausible-looking hex string that CHIP
+ * rejects with Unauthorized.
  *
- * The plugin sets:
- *   checksum = hash_hmac( 'sha512', $epoch . $api_key, $secret_key )
+ * Vector: POST /api/send/send_instructions, body {"amount":10,"reference":"INV-001"}
  */
-$epoch      = '1689826456';
-$api_key    = 'e0645c9e-fcf2-4f29-a327-202f7ed3d969';
-$secret_key = 'a118729e-4243-4145-83b3-0b8cb213fe8e';
+$v2_api_key    = 'e0645c9e-fcf2-4f29-a327-202f7ed3d969';
+$v2_secret     = 'a118729e-4243-4145-83b3-0b8cb213fe8e';
+$v2_epoch      = '1796223638';
+$v2_nonce      = 'abcdefghijklmnop1234';
+$v2_body       = '{"amount":10,"reference":"INV-001"}';
+$v2_body_hash  = '6700d0446005f2f58beddd93d760a5b2ea68694068bf6fdedfdab4aa501260df';
+$v2_expected   = '1f0a633e903160a1c50b277a7f6cdcabcda0286dfbe2be19c71fc0b1a108cb3cc7d286f89d043c34d270763b5e75c52370d2b1c26e438f73358eeb94d8dc07f3';
 
-$expected = '45bee62dba8087ab1e7e767d92f8d6e26f8bd19ee5fd2fef6386bb9425976498a86ffdbddb7a49919998e993c20626196ea652320f438a9528d2b8c9d19ec266';
+check( 'the published body digest reproduces', hash( 'sha256', $v2_body ) === $v2_body_hash );
 
-$actual = hash_hmac( 'sha512', $epoch . $api_key, $secret_key );
+$signing_string = chip_affiliatewp_signing_string_v2( 'POST', '/api/send/send_instructions', $v2_body, $v2_epoch, $v2_nonce, $v2_api_key );
 
-check( 'the published checksum vector reproduces', hash_equals( $expected, $actual ) );
-
-// The signing string is epoch then API key, concatenated with no separator.
-check( 'the signing string is epoch followed by the api key', $epoch . $api_key === '1689826456e0645c9e-fcf2-4f29-a327-202f7ed3d969' );
-
-/* A swapped key/message pair gives a different string, which is the mistake
- * this vector catches. */
 check(
-	'a swapped key and message does not reproduce the vector',
-	! hash_equals( $expected, hash_hmac( 'sha512', $secret_key, $epoch . $api_key ) )
+	'the signing string is the seven documented lines',
+	"v2\nPOST\n/api/send/send_instructions\n{$v2_body_hash}\n{$v2_epoch}\n{$v2_nonce}\n{$v2_api_key}" === $signing_string
+);
+check( 'the signing string has no trailing newline', "\n" !== substr( $signing_string, -1 ) );
+check( 'the signing string has exactly seven lines', 7 === count( explode( "\n", $signing_string ) ) );
+
+$v2_actual = chip_affiliatewp_checksum_v2( 'POST', '/api/send/send_instructions', $v2_body, $v2_epoch, $v2_nonce, $v2_api_key, $v2_secret );
+
+check( 'the published v2 checksum vector reproduces', hash_equals( $v2_expected, $v2_actual ) );
+
+check(
+	'a trailing newline breaks the vector',
+	! hash_equals( $v2_expected, chip_affiliatewp_checksum_v2( 'POST', '/api/send/send_instructions', $v2_body, $v2_epoch, $v2_nonce, $v2_api_key . "\n", $v2_secret ) )
 );
 
 check(
-	'a different hash algorithm does not reproduce the vector',
-	! hash_equals( $expected, hash_hmac( 'sha256', $epoch . $api_key, $secret_key ) )
+	'a re-serialised body breaks the vector',
+	! hash_equals( $v2_expected, chip_affiliatewp_checksum_v2( 'POST', '/api/send/send_instructions', '{"amount": 10, "reference": "INV-001"}', $v2_epoch, $v2_nonce, $v2_api_key, $v2_secret ) )
 );
 
 check(
-	'a separator between the parts does not reproduce the vector',
-	! hash_equals( $expected, hash_hmac( 'sha512', $epoch . ':' . $api_key, $secret_key ) )
+	'the legacy v1 scheme does not reproduce the v2 vector',
+	! hash_equals( $v2_expected, chip_affiliatewp_checksum_v1( $v2_epoch, $v2_api_key, $v2_secret ) )
+);
+
+// The v1 vector from the legacy section still reproduces, so a pinned site is safe.
+check(
+	'the published v1 checksum vector still reproduces',
+	hash_equals(
+		'45bee62dba8087ab1e7e767d92f8d6e26f8bd19ee5fd2fef6386bb9425976498a86ffdbddb7a49919998e993c20626196ea652320f438a9528d2b8c9d19ec266',
+		chip_affiliatewp_checksum_v1( '1689826456', $v2_api_key, $v2_secret )
+	)
 );
 
 /*
@@ -9061,8 +9122,8 @@ check(
  * the real request rather than the formula, so a change in the client is caught
  * too.
  */
-$GLOBALS['__options']['chip_test_api_key']    = $api_key;
-$GLOBALS['__options']['chip_test_secret_key'] = $secret_key;
+$GLOBALS['__options']['chip_test_api_key']    = $v2_api_key;
+$GLOBALS['__options']['chip_test_secret_key'] = $v2_secret;
 
 $GLOBALS['__http_queue'] = array();
 $GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
@@ -9077,23 +9138,41 @@ $headers = $sent['headers'] ?? array();
 
 check( 'the request carries an epoch header', ! empty( $headers['epoch'] ) );
 check( 'the request carries a checksum header', ! empty( $headers['checksum'] ) );
+check( 'the request carries a nonce header', ! empty( $headers['nonce'] ) );
+check( 'the request declares checksum-version 2', '2' === (string) ( $headers['checksum-version'] ?? '' ) );
 check(
 	'the authorization header is a bearer token',
-	'Bearer ' . $api_key === (string) ( $headers['Authorization'] ?? '' )
+	'Bearer ' . $v2_api_key === (string) ( $headers['Authorization'] ?? '' )
 );
 
-// Recompute the checksum from the headers the client actually sent.
-$recomputed = hash_hmac( 'sha512', (string) $headers['epoch'] . $api_key, $secret_key );
+// Recompute the checksum from the headers and body the client actually sent.
+$recomputed = chip_affiliatewp_checksum_v2(
+	$sent['method'],
+	chip_affiliatewp_signing_path( $sent['url'] ),
+	(string) ( $sent['body'] ?? '' ),
+	(string) $headers['epoch'],
+	(string) $headers['nonce'],
+	$v2_api_key,
+	$v2_secret
+);
 
 check( 'the checksum sent matches the formula', hash_equals( $recomputed, (string) $headers['checksum'] ) );
 
 check( 'the epoch is a unix timestamp', ctype_digit( (string) $headers['epoch'] ) );
 check( 'the epoch is recent', abs( time() - (int) $headers['epoch'] ) < 60 );
 
+// Two requests must never share a nonce: CHIP answers 400 Checksum already used.
+$first_nonce = (string) $headers['nonce'];
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
+chip_affiliatewp_request( 'GET', '/send/send_instructions', array(), array(), 'test' );
+$second_nonce = (string) ( $GLOBALS['__http_log'][1]['headers']['nonce'] ?? '' );
+
+check( 'consecutive requests use different nonces', $first_nonce !== $second_nonce );
+
 // The secret must never travel in a header.
 $header_blob = strtolower( (string) wp_json_encode( $headers ) );
 
-check( 'the secret is not sent', false === strpos( $header_blob, strtolower( $secret_key ) ) );
+check( 'the secret is not sent', false === strpos( $header_blob, strtolower( $v2_secret ) ) );
 
 echo "\n== Test 123: the webhook endpoint fails closed and is idempotent ==\n";
 reset_state();
@@ -10943,6 +11022,137 @@ check(
 	'the harness ran at least ' . $chip_min_checks . ' checks (got ' . ( $passes + count( $failures ) ) . ')',
 	( $passes + count( $failures ) ) >= $chip_min_checks
 );
+
+
+echo "\n== Test 123: 429 rate limits are honoured, not hammered ==\n";
+reset_state();
+
+$GLOBALS['__options']['chip_test_api_key']     = 'e0645c9e-fcf2-4f29-a327-202f7ed3d969';
+$GLOBALS['__options']['chip_test_secret_key']  = 'a118729e-4243-4145-83b3-0b8cb213fe8e';
+
+// CHIP sends Retry-After and X-RateLimit-* on a 429, plus data.retry_after.
+$GLOBALS['__http_queue'][] = array(
+	'match'   => '/send/send_instructions',
+	'method'  => 'POST',
+	'code'    => 429,
+	'body'    => array(
+		'message' => 'Too many requests. Please try again later.',
+		'code'    => 429,
+		'data'    => array( 'retry_after' => 300 ),
+	),
+	'headers' => array(
+		'Retry-After'         => '300',
+		'X-RateLimit-Limit'   => '100',
+		'X-RateLimit-Remaining' => '0',
+		'X-RateLimit-Reset'   => '1796223638',
+	),
+);
+
+$first = chip_affiliatewp_request( 'POST', '/send/send_instructions', array( 'amount' => 10 ), array(), 'test' );
+
+check( 'a 429 is returned as a rate-limit error', is_wp_error( $first ) && 'chip_rate_limited' === $first->get_error_code() );
+
+$first_data = is_wp_error( $first ) ? $first->get_error_data() : array();
+
+check( 'the error carries retry_after from the header', 300 === (int) ( $first_data['retry_after'] ?? 0 ) );
+check( 'the error carries the rate limit window', 100 === (int) ( $first_data['rate_limit']['limit'] ?? 0 ) );
+check( 'the error carries the remaining count', 0 === (int) ( $first_data['rate_limit']['remaining'] ?? -1 ) );
+check( 'the message tells the merchant how long to wait', false !== strpos( $first->get_error_message(), '300' ) );
+check( 'the error still reports status 429', 429 === (int) ( $first_data['status'] ?? 0 ) );
+
+// The window is remembered: the next call must not reach CHIP at all.
+$requests_before = count( $GLOBALS['__http_log'] );
+$second = chip_affiliatewp_request( 'POST', '/send/send_instructions', array( 'amount' => 10 ), array(), 'test' );
+
+check( 'the second call is refused without a request', count( $GLOBALS['__http_log'] ) === $requests_before );
+check( 'the second call is the same rate-limit error', is_wp_error( $second ) && 'chip_rate_limited' === $second->get_error_code() );
+check( 'the second call still reports the remaining wait', 300 === (int) ( ( $second->get_error_data()['retry_after'] ?? 0 ) ) );
+
+// Once the window is cleared, requests flow again.
+delete_transient( chip_affiliatewp_rate_limit_transient_key( 'POST', '/send/send_instructions' ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'POST', 'code' => 201, 'body' => array( 'id' => 1 ) );
+$third = chip_affiliatewp_request( 'POST', '/send/send_instructions', array( 'amount' => 10 ), array(), 'test' );
+
+check( 'the call succeeds once the window clears', ! is_wp_error( $third ) && 1 === (int) $third['id'] );
+
+// A 429 that only carries data.retry_after (no header) is still honoured.
+reset_state();
+$GLOBALS['__options']['chip_test_api_key']    = 'e0645c9e-fcf2-4f29-a327-202f7ed3d969';
+$GLOBALS['__options']['chip_test_secret_key'] = 'a118729e-4243-4145-83b3-0b8cb213fe8e';
+$GLOBALS['__http_queue'][] = array(
+	'match'  => '/send/bank_accounts',
+	'method' => 'POST',
+	'code'   => 429,
+	'body'   => array( 'message' => 'Too many requests.', 'code' => 429, 'data' => array( 'retry_after' => 42 ) ),
+);
+$body_only = chip_affiliatewp_request( 'POST', '/send/bank_accounts', array( 'account_number' => '1' ), array(), 'test' );
+
+check( 'a body-only retry_after is honoured', 42 === (int) ( $body_only->get_error_data()['retry_after'] ?? 0 ) );
+
+// A 429 with neither header nor body still yields a usable wait.
+reset_state();
+$GLOBALS['__options']['chip_test_api_key']    = 'e0645c9e-fcf2-4f29-a327-202f7ed3d969';
+$GLOBALS['__options']['chip_test_secret_key'] = 'a118729e-4243-4145-83b3-0b8cb213fe8e';
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_limits', 'method' => 'POST', 'code' => 429, 'body' => array( 'message' => 'Too many requests.' ) );
+$bare = chip_affiliatewp_request( 'POST', '/send/send_limits', array( 'amount' => '10.00' ), array(), 'test' );
+
+check( 'a bare 429 defaults to the documented 300s window', false !== strpos( $bare->get_error_message(), '300' ) );
+check( 'a bare 429 reports a null retry_after', null === $bare->get_error_data()['retry_after'] );
+
+echo "\n== Test 124: an expired budget allocation explains itself ==\n";
+reset_state();
+
+/*
+ * CHIP's three documented `expiry_reason` values. They arrive as prose, so the
+ * plugin maps a keyword and shows anything unrecognised as-is.
+ */
+$reasons = array(
+	'Requested amount exceeds the remaining convertible balance.'                    => 'settlement balance no longer covered',
+	'The 12:00 PM (MYT) approval cut-off for this settlement date has passed.'       => 'cut-off',
+	'Superseded by a newer budget allocation request.'                               => 'newer budget allocation request replaced',
+);
+
+foreach ( $reasons as $raw => $expected_fragment ) {
+	$label = chip_affiliatewp_expiry_reason_label( $raw );
+	check( 'expiry reason: ' . substr( $raw, 0, 32 ), false !== strpos( $label, $expected_fragment ) );
+}
+
+check( 'an unknown reason is shown as-is', 'Some future reason.' === chip_affiliatewp_expiry_reason_label( 'Some future reason.' ) );
+check( 'a null reason is explained', false !== strpos( chip_affiliatewp_expiry_reason_label( null ), 'did not provide a reason' ) );
+
+// The latest send limit is read, normalised and cached.
+$GLOBALS['__options']['chip_test_api_key']    = 'e0645c9e-fcf2-4f29-a327-202f7ed3d969';
+$GLOBALS['__options']['chip_test_secret_key'] = 'a118729e-4243-4145-83b3-0b8cb213fe8e';
+$GLOBALS['__http_queue'][] = array(
+	'match'  => '/send/send_limits',
+	'method' => 'GET',
+	'code'   => 200,
+	'body'   => array(
+		'results' => array(
+			array(
+				'id'                 => 7,
+				'status'             => 'expired',
+				'amount'             => 500,
+				'currency'           => 'MYR',
+				'expiry_reason'      => 'The 12:00 PM (MYT) approval cut-off for this settlement date has passed.',
+				'approvals_required' => 1,
+				'approvals_received' => 1,
+				'created_at'         => '2026-12-04T09:00:00.000Z',
+			),
+		),
+	),
+);
+
+$limit = chip_affiliatewp_get_latest_send_limit( 'test', true );
+
+check( 'the latest send limit is read', is_array( $limit ) && 7 === (int) $limit['id'] );
+check( 'its status is carried', 'expired' === $limit['status'] );
+check( 'its expiry reason is carried', false !== strpos( (string) $limit['expiry_reason'], 'cut-off' ) );
+
+$requests_after_fetch = count( $GLOBALS['__http_log'] );
+chip_affiliatewp_get_latest_send_limit( 'test' );
+
+check( 'the second read is served from cache', count( $GLOBALS['__http_log'] ) === $requests_after_fetch );
 
 echo "PASSES: {$passes}  FAILURES: " . count( $failures ) . "\n";
 if ( $failures ) {

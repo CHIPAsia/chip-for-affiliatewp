@@ -144,3 +144,102 @@ function chip_affiliatewp_request_budget_allocation( $amount, $mode = 'live' ) {
 
 	return is_array( $response ) ? $response : array();
 }
+
+/**
+ * Returns the most recent budget allocation (send limit) for a mode.
+ *
+ * CHIP added `expiry_reason` to the send limit object: an allocation that
+ * expires now says whether the settlement balance no longer covered it, the
+ * 12:00 PM (MYT) cut-off passed, or a newer request replaced it. The admin
+ * balance panel reads this so a merchant whose payouts stopped is told why,
+ * instead of assuming the conversion simply timed out.
+ *
+ * Cached like the account summary: the panel is an ordinary page load.
+ *
+ * @param string $mode  'test' or 'live'.
+ * @param bool   $force Skip the cache and re-request.
+ * @return array|WP_Error Normalised allocation, or an error.
+ */
+function chip_affiliatewp_get_latest_send_limit( $mode = 'live', $force = false ) {
+	$mode      = 'test' === $mode ? 'test' : 'live';
+	$transient = 'chip_affiliatewp_latest_send_limit_' . $mode;
+
+	if ( ! $force ) {
+		$cached = get_transient( $transient );
+		if ( is_array( $cached ) ) {
+			return $cached;
+		}
+	}
+
+	$response = chip_affiliatewp_request(
+		'GET',
+		'/send/send_limits',
+		array(),
+		array(
+			'page'  => 1,
+			'limit' => 1,
+		),
+		$mode
+	);
+
+	if ( is_wp_error( $response ) ) {
+		return $response;
+	}
+
+	if ( ! is_array( $response ) || empty( $response['results'] ) || ! is_array( $response['results'] ) ) {
+		return array();
+	}
+
+	$limit = reset( $response['results'] );
+
+	if ( ! is_array( $limit ) ) {
+		return array();
+	}
+
+	$latest = array(
+		'id'               => (int) chip_affiliatewp_array_value( $limit, 'id', 0 ),
+		'status'           => (string) chip_affiliatewp_array_value( $limit, 'status', '' ),
+		'amount'           => (float) chip_affiliatewp_array_value( $limit, 'amount', 0 ),
+		'currency'         => (string) chip_affiliatewp_array_value( $limit, 'currency', 'MYR' ),
+		'expiry_reason'    => chip_affiliatewp_array_value( $limit, 'expiry_reason', null ),
+		'approvals_needed' => (int) chip_affiliatewp_array_value( $limit, 'approvals_required', 0 ),
+		'approvals_have'   => (int) chip_affiliatewp_array_value( $limit, 'approvals_received', 0 ),
+		'created_at'       => (string) chip_affiliatewp_array_value( $limit, 'created_at', '' ),
+	);
+
+	set_transient( $transient, $latest, 5 * MINUTE_IN_SECONDS );
+
+	return $latest;
+}
+
+/**
+ * Turns `expiry_reason` into a sentence for the merchant.
+ *
+ * CHIP sends the reason as prose, one of three documented values. They are
+ * matched on a keyword in case the wording around it changes; anything else is
+ * shown as-is rather than swallowed, so a new reason is still visible.
+ *
+ * @param mixed $reason Raw `expiry_reason` value.
+ * @return string
+ */
+function chip_affiliatewp_expiry_reason_label( $reason ) {
+	if ( ! is_string( $reason ) || '' === trim( $reason ) ) {
+		return __( 'CHIP did not provide a reason for the expiry.', 'chip-for-affiliatewp' );
+	}
+
+	$haystack = strtolower( $reason );
+
+	if ( false !== strpos( $haystack, 'cut-off' ) || false !== strpos( $haystack, 'cutoff' ) ) {
+		return __( 'The 12:00 PM (MYT) approval cut-off for that settlement date passed before the last approval arrived.', 'chip-for-affiliatewp' );
+	}
+
+	if ( false !== strpos( $haystack, 'superseded' ) ) {
+		return __( 'A newer budget allocation request replaced this one.', 'chip-for-affiliatewp' );
+	}
+
+	if ( false !== strpos( $haystack, 'convertible balance' ) || false !== strpos( $haystack, 'remaining balance' ) ) {
+		return __( 'The settlement balance no longer covered the requested amount by the time the last approval arrived.', 'chip-for-affiliatewp' );
+	}
+
+	return $reason;
+}
