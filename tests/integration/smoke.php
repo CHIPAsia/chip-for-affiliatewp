@@ -13,6 +13,21 @@
 #   CHIP_AFFILIATEWP_ITEST_SECRET='...' \
 #   php -f tests/integration/smoke.php
 #
+# Credentials: CHIP portal → Control → Settings → Applications (the API key and
+# its secret). The account needs CHIP Send enabled; keep the secret out of the
+# repo and out of shell history - a chmod 600 env file outside the checkout is
+# enough, e.g.
+#   cat > ~/.chip-affiliatewp-itest.env <<'EOF'
+#   export CHIP_AFFILIATEWP_ITEST_KEY='...'
+#   export CHIP_AFFILIATEWP_ITEST_SECRET='...'
+#   EOF
+#   chmod 600 ~/.chip-affiliatewp-itest.env
+#   set -a; . ~/.chip-affiliatewp-itest.env; set +a; php -f tests/integration/smoke.php
+#
+# Everything is signed with checksum version 2, the scheme the plugin ships, so a
+# green run here means the client's signing is accepted by CHIP - not just that
+# v1 still works.
+#
 # Steps: checksum auth → accounts balance → bank-account create/filter/idempotent
 # reuse → RM0.0X send instruction → requery terminal state → webhook CRUD round-trip.
 
@@ -36,9 +51,26 @@ function check( $label, $cond ) {
 
 function chip_request( $method, $path, $body = null, $query = array() ) {
 	global $base, $key, $secret;
+
+	$url = $base . $path . ( $query ? '?' . http_build_query( $query ) : '' );
+
+	/*
+	 * Checksum version 2, the scheme the plugin itself uses: the signing string
+	 * covers the method, the path and query, the SHA-256 of the exact body
+	 * bytes, the epoch, a single-use nonce and the API key. Signing v1 here
+	 * would leave the smoke test green while the client that actually ships was
+	 * broken, which is the one thing an integration test must not do.
+	 */
+	$parts    = parse_url( $url );
+	$path_q   = ( $parts['path'] ?? '/' ) . ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' );
 	$epoch    = (string) time();
-	$checksum = hash_hmac( 'sha512', $epoch . $key, $secret );
-	$url      = $base . $path . ( $query ? '?' . http_build_query( $query ) : '' );
+	$nonce    = bin2hex( random_bytes( 16 ) );
+	$payload  = $body ? (string) json_encode( $body ) : '';
+	$signing  = implode(
+		"\n",
+		array( 'v2', strtoupper( $method ), $path_q, hash( 'sha256', $payload ), $epoch, $nonce, $key )
+	);
+	$checksum = hash_hmac( 'sha512', $signing, $secret );
 
 	$opts = array(
 		'http' => array(
@@ -47,9 +79,11 @@ function chip_request( $method, $path, $body = null, $query = array() ) {
 			'ignore_errors' => true,
 			'header'        => "Authorization: Bearer {$key}\r\n"
 				. "epoch: {$epoch}\r\n"
+				. "nonce: {$nonce}\r\n"
+				. "checksum-version: 2\r\n"
 				. "checksum: {$checksum}\r\n"
 				. "Content-Type: application/json\r\n",
-			'content'       => $body ? json_encode( $body ) : null,
+			'content'       => '' !== $payload ? $payload : null,
 		),
 		'ssl' => array(
 			'verify_peer'      => true,
