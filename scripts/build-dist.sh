@@ -10,6 +10,10 @@
 # newest release without naming one. The released version is in the plugin
 # header inside the zip, and the release tag names it.
 #
+# Ships the full changelog as well as readme.txt: readme.txt carries only the
+# current release's entry (the convention in AGENTS.md), so the history a site
+# owner is looking at after installing comes from changelog.txt.
+#
 # Excludes development-only files. Usage:
 #   bash scripts/build-dist.sh           # -> dist/chip-for-affiliatewp.zip
 set -euo pipefail
@@ -23,7 +27,7 @@ trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$STAGE/chip-for-affiliatewp"
 
-cp chip-for-affiliatewp.php uninstall.php readme.txt LICENSE "$STAGE/chip-for-affiliatewp/"
+cp chip-for-affiliatewp.php uninstall.php readme.txt changelog.txt LICENSE "$STAGE/chip-for-affiliatewp/"
 cp -r includes languages assets "$STAGE/chip-for-affiliatewp/"
 
 find "$STAGE" -name '.DS_Store' -delete

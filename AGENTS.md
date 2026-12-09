@@ -143,11 +143,15 @@ automatically — a hand-maintained list silently drops its strings.
 ### Distribution build
 
 ```bash
-bash scripts/build-dist.sh    # -> dist/chip-for-affiliatewp.<version>.zip
+bash scripts/build-dist.sh    # -> dist/chip-for-affiliatewp.zip
 ```
 
-Excludes development files via `.distignore` (tests, README.md, scripts).
-WordPress.org submissions must contain only runtime files plus `readme.txt`.
+The name carries no version so `releases/latest/download/chip-for-affiliatewp.zip`
+always resolves to the newest one. The script copies an explicit list — the plugin PHP,
+`uninstall.php`, `readme.txt`, `changelog.txt`, `LICENSE`, and `includes/`, `languages/`,
+`assets/` — and nothing else: no tests, `README.md`, `scripts/`, `.github/`, `composer.json`
+or `phpcs.xml`. Update that list when a runtime file or directory is added; there is no
+`.distignore`.
 
 ### Version
 
