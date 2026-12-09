@@ -2,9 +2,9 @@
 Contributors: wanzulnet
 Tags: affiliatewp, affiliates, payouts, chip send, malaysia
 Requires at least: 7.1
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.1
-Stable tag: 1.2.2
+Stable tag: 1.2.3
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -60,10 +60,16 @@ In the CHIP portal under Control → Settings → Applications. The secret key i
 
 == Changelog ==
 
-= 1.2.2 =
-* Changed: checksum version 1 is gone. Every request is signed with version 2 only, so the `chip_affiliatewp_checksum_version` filter added in 1.2.1 no longer exists. Nothing needs to be done on an existing install — v2 has been the default since 1.2.1 and no released version ever told a site to pin v1.
+= 1.2.3 =
+* Security: a payout whose CHIP reference was already used by another payment could be marked as paid against that other payment. Payouts now only accept an existing instruction when its amount and destination account are the ones being paid, so a refused reference becomes a failed payout you can see instead of money leaving for someone else.
+* Security: the plugin's webhook was identified by name when one was already registered, which every install shares. On a site with more than one WordPress installation on the same CHIP account, registering or resetting the webhook could take over or delete another site's. Ownership is decided by the callback URL's own site path now.
+* Fixed: payouts are refused when the referral was recorded in a currency other than MYR, instead of sending its number as ringgit.
+* Fixed: a referral dropped from a partly payable payout stayed stuck on that payout and could never be paid afterwards.
+* Fixed: deleting the plugin fatal-errored before cleaning up, and the cleanup that removes the API keys never ran at all. Both are fixed: an uninstall now removes the settings, the cached bank details and the registered webhook.
+* Fixed: removing one site's webhook no longer touches another site's on the same CHIP account.
+* Changed: every CHIP Send request is signed with checksum version 2 (method, path and query, a hash of the exact body, the epoch, a single-use nonce and the API key). The version 1 scheme, which bound nothing but the key, is gone; no released version ever offered a way to pin it.
 
 == Upgrade Notice ==
 
-= 1.2.2 =
-Ships checksum version 2 only: every request is bound to its method, path, body and a single-use nonce. No action needed if you updated to 1.2.1; the v1 fallback filter is simply gone.
+= 1.2.3 =
+Closes two ways a payout could settle the wrong instruction when several sites share one CHIP account, refuses payouts recorded in a non-MYR currency, and fixes an uninstall that left the API keys behind. Requests are now signed with checksum version 2 only (this is the first release that ships it). No settings, keys or payment-method configuration need re-entering; payouts already submitted are unaffected.
