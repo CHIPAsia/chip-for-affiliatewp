@@ -11212,6 +11212,27 @@ check(
 );
 
 /*
+ * AffiliateWP has no affwp_get_affiliates(). A guard on it (or on any other
+ * function the plugin does not ship) silently switches off whatever it wraps,
+ * and the settings cleanup it used to wrap is the one that removes the stored
+ * API keys - so the guard must not exist at all.
+ */
+check(
+	'uninstall does not gate its settings cleanup on affwp_get_affiliates',
+	false === strpos( $uninstall_src, "function_exists( 'affwp_get_affiliates' )" )
+);
+
+check(
+	'uninstall removes the chip_* keys from the AffiliateWP settings option',
+	1 === substr_count( $uninstall_src, "0 === strpos( \$chip_key, 'chip_' )" )
+);
+
+check(
+	'uninstall clears the hidden affiliate payout method list',
+	false !== strpos( $uninstall_src, 'affwp_hidden_affiliate_payout_methods' )
+);
+
+/*
  * A floor on the number of checks that must run.
  *
  * The harness counts passes rather than asserting a total, so a block that stops

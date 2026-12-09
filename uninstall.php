@@ -106,36 +106,42 @@ if ( class_exists( 'Affiliate_WP' ) && function_exists( 'chip_affiliatewp_reques
 	}
 }
 
-if ( function_exists( 'affwp_get_affiliate' ) && function_exists( 'affwp_get_affiliates' ) ) {
-	// Remove chip_* keys from the AffiliateWP settings option.
-	$chip_affwp_settings = get_option( 'affwp_settings', array() );
+/*
+ * The settings and hidden-method cleanup needs the settings option, not any
+ * AffiliateWP function. It used to sit behind a function_exists() guard that
+ * also required an affwp_get_affiliates() which AffiliateWP never defines, so
+ * the whole block was skipped on every install: the API keys, the reference
+ * prefix and the webhook records survived an uninstall. Nothing here calls
+ * AffiliateWP, so there is nothing to guard.
+ */
+// Remove chip_* keys from the AffiliateWP settings option.
+$chip_affwp_settings = get_option( 'affwp_settings', array() );
 
-	if ( is_array( $chip_affwp_settings ) ) {
-		$chip_changed = false;
+if ( is_array( $chip_affwp_settings ) ) {
+	$chip_changed = false;
 
-		foreach ( array_keys( $chip_affwp_settings ) as $chip_key ) {
-			if ( is_string( $chip_key ) && 0 === strpos( $chip_key, 'chip_' ) ) {
-				unset( $chip_affwp_settings[ $chip_key ] );
-				$chip_changed = true;
-			}
-		}
-
-		if ( $chip_changed ) {
-			update_option( 'affwp_settings', $chip_affwp_settings );
+	foreach ( array_keys( $chip_affwp_settings ) as $chip_key ) {
+		if ( is_string( $chip_key ) && 0 === strpos( $chip_key, 'chip_' ) ) {
+			unset( $chip_affwp_settings[ $chip_key ] );
+			$chip_changed = true;
 		}
 	}
 
-	/*
-	 * The "let affiliates choose" toggle adds this method to AffiliateWP's
-	 * hidden-methods option. Left behind, it would keep CHIP hidden from
-	 * affiliates on a later reinstall, when the setting no longer exists to
-	 * turn it back on.
-	 */
-	$chip_hidden = get_option( 'affwp_hidden_affiliate_payout_methods', array() );
-
-	if ( is_array( $chip_hidden ) && in_array( 'chip', $chip_hidden, true ) ) {
-		update_option( 'affwp_hidden_affiliate_payout_methods', array_values( array_diff( $chip_hidden, array( 'chip' ) ) ) );
+	if ( $chip_changed ) {
+		update_option( 'affwp_settings', $chip_affwp_settings );
 	}
+}
+
+/*
+ * The "let affiliates choose" toggle adds this method to AffiliateWP's
+ * hidden-methods option. Left behind, it would keep CHIP hidden from
+ * affiliates on a later reinstall, when the setting no longer exists to
+ * turn it back on.
+ */
+$chip_hidden = get_option( 'affwp_hidden_affiliate_payout_methods', array() );
+
+if ( is_array( $chip_hidden ) && in_array( 'chip', $chip_hidden, true ) ) {
+	update_option( 'affwp_hidden_affiliate_payout_methods', array_values( array_diff( $chip_hidden, array( 'chip' ) ) ) );
 }
 
 foreach ( $chip_option_names as $chip_option_name ) {
