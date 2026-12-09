@@ -69,6 +69,9 @@ TRANSLATIONS = {
     'A payment cannot be processed for this referral since it is not marked as Unpaid.': 'Pembayaran tidak dapat diproses untuk rujukan ini kerana ia tidak ditanda sebagai Belum Dibayar.',
     'Bank account is not verified yet (status: %s).': 'Akaun bank belum disahkan (status: %s).',
     'This affiliate has no bank account details on file.': 'Afiliasi ini tiada butiran akaun bank disimpan.',
+    'A different payment already uses this reference at CHIP, so this referral cannot be paid under it. Each site sharing a CHIP account needs its own reference prefix.': 'Pembayaran lain sudah menggunakan rujukan ini di CHIP, jadi rujukan ini tidak boleh dibayar di bawahnya. Setiap laman yang berkongsi akaun CHIP perlu mempunyai awalan rujukan sendiri.',
+    'Referral No.%1$d was recorded in %2$s. CHIP Send pays MYR only, so this payout was not sent.': 'Rujukan No.%1$d direkodkan dalam %2$s. CHIP Send hanya membayar dalam MYR, jadi pembayaran ini tidak dihantar.',
+    'This referral was recorded in %s. CHIP Send pays MYR only, so it cannot be paid through CHIP Send.': 'Rujukan ini direkodkan dalam %s. CHIP Send hanya membayar dalam MYR, jadi ia tidak boleh dibayar melalui CHIP Send.',
     # --- credentials / API errors ---
     'CHIP Send API credentials are not configured.': 'Kredensial API CHIP Send tidak dikonfigurasi.',
     'CHIP Send API credentials are not set yet — payouts are disabled until they are configured.': 'Kredensial API CHIP Send belum ditetapkan — pembayaran dilumpuhkan sehingga ia dikonfigurasi.',

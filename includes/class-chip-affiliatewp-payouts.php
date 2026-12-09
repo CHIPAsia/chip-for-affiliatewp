@@ -103,6 +103,90 @@ function chip_affiliatewp_payout_referral_ids( $payout ) {
 }
 
 /**
+ * Returns the currency a referral was recorded in.
+ *
+ * AffiliateWP stores the currency on every referral at creation time, so a
+ * store that changed its currency later still has older referrals denominated
+ * in the old one. The store-wide setting therefore cannot stand in for a
+ * referral's own currency: CHIP Send takes a bare amount and always pays MYR,
+ * so a USD referral would be paid as if its figure were ringgit.
+ *
+ * Falls back to the store's currency for a referral written before the column
+ * existed, or by an integration that left it empty.
+ *
+ * @param object|mixed $referral Referral object.
+ * @return string Upper-case currency code.
+ */
+function chip_affiliatewp_referral_currency( $referral ) {
+	$currency = is_object( $referral ) ? (string) ( $referral->currency ?? '' ) : '';
+
+	if ( '' === $currency ) {
+		$currency = chip_affiliatewp_currency();
+	}
+
+	return strtoupper( (string) $currency );
+}
+
+/**
+ * Whether a found instruction actually belongs to a single referral.
+ *
+ * The single-referral path has no payout row when it looks an instruction up,
+ * so it cannot lean on a recorded reference the way the batch path does. The
+ * reference is only a two-character site prefix plus the referral ID, and two
+ * installations sharing a CHIP account can mint the same one. Adopting on that
+ * alone would attach this referral to another site's payment and mark it paid
+ * for money that went elsewhere.
+ *
+ * The amount is what must agree; the destination account is compared when both
+ * sides state one and a local record exists to compare it with.
+ *
+ * @param object      $referral    Referral row.
+ * @param array       $instruction Instruction payload from CHIP.
+ * @param string|null $mode        Optional. Mode the instruction was found in.
+ * @return bool
+ */
+function chip_affiliatewp_instruction_belongs_to_referral( $referral, $instruction, $mode = null ) {
+	if ( ! is_object( $referral ) || ! is_array( $instruction ) ) {
+		return false;
+	}
+
+	$expected_amount = (float) chip_affiliatewp_format_amount( $referral->amount );
+	$actual_amount   = (float) chip_affiliatewp_format_amount( chip_affiliatewp_array_value( $instruction, 'amount', 0 ) );
+
+	if ( abs( $expected_amount - $actual_amount ) > 0.001 ) {
+		return false;
+	}
+
+	$instruction_account = absint( chip_affiliatewp_array_value( $instruction, 'bank_account_id' ) );
+
+	if ( ! $instruction_account ) {
+		// Not stated: the amount agreeing is as far as this can be taken.
+		return true;
+	}
+
+	$affiliate_id = absint( $referral->affiliate_id ?? 0 );
+
+	if ( ! $affiliate_id ) {
+		return false;
+	}
+
+	$mode = in_array( $mode, array( 'test', 'live' ), true ) ? $mode : null;
+
+	$stored = chip_affiliatewp_get_stored_bank_account(
+		$affiliate_id,
+		chip_affiliatewp_bank_reference( $affiliate_id ),
+		$mode
+	);
+
+	if ( ! is_array( $stored ) || empty( $stored['id'] ) ) {
+		// No local record to compare against; the amount agreement stands.
+		return true;
+	}
+
+	return absint( $stored['id'] ) === $instruction_account;
+}
+
+/**
  * Submits a CHIP payout to the CHIP Send API.
  *
  * Idempotent: a payout that already carries a send instruction ID is skipped
@@ -282,22 +366,8 @@ function chip_affiliatewp_submit_payout_locked( $payout_id, $payout ) {
 			/*
 			 * Live instruction for this attempt: adopt it rather than sending
 			 * again. The instruction may have completed while we were unaware.
-			 *
-			 * Only if it is this payout's own. A reference is unique per CHIP
-			 * account rather than per site, so another installation sharing the
-			 * credentials can hold the same reference for a different payment.
 			 */
-			if ( ! chip_affiliatewp_instruction_belongs_to_payout( $payout, $existing ) ) {
-				return chip_affiliatewp_fail_payout(
-					$payout_id,
-					__( 'A different payment already uses this reference at CHIP, so this payout cannot be sent under it. Each site sharing a CHIP account needs its own reference prefix.', 'chip-for-affiliatewp' ),
-					'chip_reference_conflict'
-				);
-			}
-
-			chip_affiliatewp_adopt_instruction( $payout_id, $payout, $existing, $mode );
-
-			return true;
+			return chip_affiliatewp_adopt_owned_instruction( $payout_id, $payout, $existing, $mode );
 		}
 
 		/*
@@ -349,6 +419,28 @@ function chip_affiliatewp_submit_payout_locked( $payout_id, $payout ) {
 			continue;
 		}
 
+		/*
+		 * The referral carries its own currency, recorded when it was created.
+		 * A store that changed currency keeps older referrals in the old one,
+		 * and CHIP Send takes a bare amount that it always reads as MYR. Paying
+		 * a USD referral as ringgit would transfer the wrong amount, so refuse
+		 * the payout rather than send it.
+		 */
+		$referral_currency = chip_affiliatewp_referral_currency( $referral );
+
+		if ( 'MYR' !== $referral_currency ) {
+			return chip_affiliatewp_fail_payout(
+				$payout_id,
+				sprintf(
+					/* translators: 1: referral ID, 2: currency code. */
+					__( 'Referral No.%1$d was recorded in %2$s. CHIP Send pays MYR only, so this payout was not sent.', 'chip-for-affiliatewp' ),
+					(int) $referral_id,
+					$referral_currency
+				),
+				'chip_currency_unsupported'
+			);
+		}
+
 		$payable_ids[] = $referral_id;
 	}
 
@@ -372,6 +464,33 @@ function chip_affiliatewp_submit_payout_locked( $payout_id, $payout ) {
 
 		if ( (float) chip_affiliatewp_format_amount( $amount ) <= 0 ) {
 			return chip_affiliatewp_fail_payout( $payout_id, __( 'The referrals left in this payout have no payable amount.', 'chip-for-affiliatewp' ), 'chip_invalid_amount' );
+		}
+
+		/*
+		 * Release the referrals that are no longer part of this payout.
+		 *
+		 * Dropping one from the payout's referral list is not enough: it keeps
+		 * its `payout_id`, and the single-pay path refuses any referral that
+		 * carries one ("already attached to a payout"). A revoked referral that
+		 * is later reinstated would therefore be listed as unpaid and
+		 * impossible to pay. Only this payout's own attachment is cleared - one
+		 * reassigned to a different payout keeps that one.
+		 */
+		foreach ( $referral_ids as $referral_id ) {
+			if ( in_array( $referral_id, $payable_ids, true ) ) {
+				continue;
+			}
+
+			$dropped = affwp_get_referral( $referral_id );
+
+			if ( $dropped && absint( $dropped->payout_id ) === absint( $payout_id ) ) {
+				affiliate_wp()->referrals->update(
+					$referral_id,
+					array( 'payout_id' => 0 ),
+					'',
+					'referral'
+				);
+			}
 		}
 
 		$referral_ids = $payable_ids;
@@ -458,9 +577,16 @@ function chip_affiliatewp_submit_payout_locked( $payout_id, $payout ) {
 				);
 			}
 
-			chip_affiliatewp_adopt_instruction( $payout_id, $payout, $existing, $mode );
-
-			return true;
+			/*
+			 * The duplicate may not be ours. References are unique per CHIP
+			 * account rather than per site, so another installation sharing the
+			 * credentials can create the same reference between our pre-flight
+			 * lookup and this POST - or the lookup itself can fail and be
+			 * skipped. Applying that instruction would settle this payout (and
+			 * mark its referrals paid) for money that went to the other site's
+			 * recipient.
+			 */
+			return chip_affiliatewp_adopt_owned_instruction( $payout_id, $payout, $existing, $mode );
 		}
 
 		return chip_affiliatewp_fail_payout(
@@ -601,6 +727,62 @@ function chip_affiliatewp_instruction_belongs_to_payout( $payout, $instruction )
 	}
 
 	return absint( $account['id'] ) === $instruction_account;
+}
+
+/**
+ * Adopts an instruction for a payout only when it provably belongs to it.
+ *
+ * One implementation of the ownership gate, because the submission path looks
+ * an instruction up twice: once before sending (a previous attempt whose
+ * response was lost) and again after a duplicate-reference rejection (a racing
+ * worker, or another installation sharing the CHIP account). A reference is
+ * unique per CHIP account rather than per site, so either lookup can return an
+ * instruction for someone else's payment. Applying that one would settle this
+ * payout and mark its referrals paid for money that went elsewhere.
+ *
+ * @param int    $payout_id   Payout ID.
+ * @param object $payout      Payout row.
+ * @param array  $instruction Instruction payload from CHIP.
+ * @param string $mode        Mode the instruction was found in.
+ * @return true|WP_Error
+ */
+function chip_affiliatewp_adopt_owned_instruction( $payout_id, $payout, $instruction, $mode = '' ) {
+	if ( ! chip_affiliatewp_instruction_belongs_to_payout( $payout, $instruction ) ) {
+		return chip_affiliatewp_fail_payout(
+			$payout_id,
+			__( 'A different payment already uses this reference at CHIP, so this payout cannot be sent under it. Each site sharing a CHIP account needs its own reference prefix.', 'chip-for-affiliatewp' ),
+			'chip_reference_conflict'
+		);
+	}
+
+	chip_affiliatewp_adopt_instruction( $payout_id, $payout, $instruction, $mode );
+
+	return true;
+}
+
+/**
+ * Adopts a found instruction for a single referral only when it is its own.
+ *
+ * Mirrors chip_affiliatewp_adopt_owned_instruction() for the path that has no
+ * payout row yet. There is no recorded reference to compare against, so the
+ * instruction's amount (and destination, when both sides state one) is what
+ * establishes ownership.
+ *
+ * @param object      $referral    Referral row.
+ * @param array       $instruction Instruction payload from CHIP.
+ * @param string      $reference   Reference the instruction was found under.
+ * @param string|null $mode        Mode the instruction lives in.
+ * @return int|WP_Error Payout ID, or WP_Error when the instruction is foreign.
+ */
+function chip_affiliatewp_adopt_owned_referral_instruction( $referral, $instruction, $reference, $mode = null ) {
+	if ( ! chip_affiliatewp_instruction_belongs_to_referral( $referral, $instruction, $mode ) ) {
+		return new WP_Error(
+			'chip_reference_conflict',
+			__( 'A different payment already uses this reference at CHIP, so this referral cannot be paid under it. Each site sharing a CHIP account needs its own reference prefix.', 'chip-for-affiliatewp' )
+		);
+	}
+
+	return chip_affiliatewp_adopt_referral_instruction( $referral, $instruction, $reference, $mode );
 }
 
 /**
@@ -1606,6 +1788,24 @@ function chip_affiliatewp_pay_single_referral( $referral_id ) {
 		);
 	}
 
+	/*
+	 * The store's setting is not the referral's own currency. AffiliateWP
+	 * records a currency on each referral when it is created, so a store that
+	 * switched currency still has older referrals denominated in the previous
+	 * one. CHIP Send receives a bare amount and always pays MYR, so paying such
+	 * a referral would transfer the wrong figure.
+	 */
+	if ( 'MYR' !== chip_affiliatewp_referral_currency( $referral ) ) {
+		return new WP_Error(
+			'chip_currency_unsupported',
+			sprintf(
+				/* translators: %s: currency code stored on the referral. */
+				__( 'This referral was recorded in %s. CHIP Send pays MYR only, so it cannot be paid through CHIP Send.', 'chip-for-affiliatewp' ),
+				chip_affiliatewp_referral_currency( $referral )
+			)
+		);
+	}
+
 	if ( (float) chip_affiliatewp_format_amount( $referral->amount ) <= 0 ) {
 		return new WP_Error(
 			'chip_invalid_amount',
@@ -1683,8 +1883,16 @@ function chip_affiliatewp_pay_single_referral( $referral_id ) {
 		$probe_state = strtolower( (string) ( $probe['state'] ?? '' ) );
 
 		if ( ! chip_affiliatewp_state_is_terminal( $probe_state ) ) {
-			// A live instruction already exists for this referral: adopt it.
-			chip_affiliatewp_adopt_referral_instruction( $referral, $probe, $reference, $mode );
+			/*
+			 * A live instruction already exists for this referral: adopt it.
+			 * Only when it is this referral's own - another installation
+			 * sharing the CHIP account can hold the same reference.
+			 */
+			$adopted = chip_affiliatewp_adopt_owned_referral_instruction( $referral, $probe, $reference, $mode );
+
+			if ( is_wp_error( $adopted ) ) {
+				return $adopted;
+			}
 
 			return true;
 		}
@@ -1704,7 +1912,11 @@ function chip_affiliatewp_pay_single_referral( $referral_id ) {
 			}
 
 			if ( ! chip_affiliatewp_state_is_terminal( (string) ( $candidate['state'] ?? '' ) ) ) {
-				chip_affiliatewp_adopt_referral_instruction( $referral, $candidate, $reference, $mode );
+				$adopted = chip_affiliatewp_adopt_owned_referral_instruction( $referral, $candidate, $reference, $mode );
+
+				if ( is_wp_error( $adopted ) ) {
+					return $adopted;
+				}
 
 				return true;
 			}
@@ -1790,7 +2002,16 @@ function chip_affiliatewp_pay_single_referral( $referral_id ) {
 				return $response;
 			}
 
-			$adopted = chip_affiliatewp_adopt_referral_instruction( $referral, $existing, $reference, $mode );
+			/*
+			 * A duplicate created between our lookup and this POST may belong
+			 * to another installation sharing the account, so ownership is
+			 * checked here too.
+			 */
+			$adopted = chip_affiliatewp_adopt_owned_referral_instruction( $referral, $existing, $reference, $mode );
+
+			if ( is_wp_error( $adopted ) ) {
+				return $adopted;
+			}
 
 			if ( $adopted ) {
 				return true;

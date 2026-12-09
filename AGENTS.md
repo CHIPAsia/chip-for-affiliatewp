@@ -60,8 +60,12 @@ functions, all prefixed `chip_affiliatewp_`.
 2. **Idempotency**: every payout maps to exactly one CHIP Send instruction via a
    deterministic reference (`{prefix}-PO-{payout_id}` or `{prefix}-R-{referral_id}`).
    A retry hitting a duplicate-reference rejection adopts the existing
-   instruction instead of creating a second one. A payout requerying an
-   instruction it already submitted must never resubmit.
+   instruction instead of creating a second one, but only after the ownership
+   check (`chip_affiliatewp_adopt_owned_instruction()` / its single-referral
+   twin) confirms it is this payout's: a reference is unique per CHIP account,
+   not per site, so a duplicate can belong to another installation that shares
+   the credentials. A payout requerying an instruction it already submitted
+   must never resubmit.
 3. **Signature before data**: inbound payloads are processed only after
    `openssl_verify` (RSA-SHA512 over the raw body, base64 `X-Signature`)
    succeeds. Missing key → 503; bad signature → 401; both fail closed.
@@ -76,7 +80,10 @@ functions, all prefixed `chip_affiliatewp_`.
    partially paid.
 6. **MYR only**: CHIP Send pays in MYR, and the API takes a bare amount with no
    currency field. A payout is refused when the store currency is not MYR —
-   otherwise a USD store would send `100.00` and CHIP would pay RM100.
+   otherwise a USD store would send `100.00` and CHIP would pay RM100. Each
+   referral's own stored currency is checked too (AffiliateWP records one per
+   referral), so a store that switched currency cannot pay an older referral
+   from the previous currency as ringgit.
 7. **Stored timestamps are UTC**: every timestamp is written with `gmdate()`, so
    it must be read with `chip_affiliatewp_parse_utc()`. `strtotime()` would
    interpret it in the site's local timezone and skew cooldowns by the UTC
@@ -102,7 +109,7 @@ The real endpoint still verifies the CHIP RSA signature on every delivery.
 php -f tests/test-harness.php
 ```
 
-Standalone stub harness (no WordPress needed): 1189 checks covering checksum
+Standalone stub harness (no WordPress needed): 1227 checks covering checksum
 signing, amount formatting, webhook signature verification (valid, tampered,
 missing), webhook reset ownership, payout state transitions,
 idempotency/replay, failed-payout healing, eligibility re-checks, currency

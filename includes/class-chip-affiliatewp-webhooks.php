@@ -63,13 +63,30 @@ function chip_affiliatewp_webhook_url_belongs_to_site( $candidate ) {
 	}
 
 	/*
-	 * Same host: the path must sit under this plugin's route, not merely
-	 * anywhere on the site. The secret segment is compared loosely (any single
-	 * path segment) so a regenerated secret still counts as ours.
+	 * Same host: the path must sit under this plugin's route for THIS site,
+	 * not merely somewhere on the site. A URL is built from this site's REST
+	 * route, so the whole route prefix is compared, with the secret segment
+	 * treated as opaque: the secret may have been regenerated, but a route
+	 * under this site's own path is still this site's endpoint.
+	 *
+	 * Comparing the trailing route alone is not enough on a multisite: every
+	 * subsite shares the host, so `example.com/site-b/...` would look like
+	 * `example.com/site-a/...` and the other subsite's webhook could be
+	 * deleted or repointed here. Anchoring on the own path keeps the sites
+	 * apart.
 	 */
 	$candidate_path = (string) wp_parse_url( $candidate, PHP_URL_PATH );
+	$own_path       = (string) wp_parse_url( $own_url, PHP_URL_PATH );
 
-	return (bool) preg_match( '#/chip-affiliatewp/v1/webhook/[^/]+/?$#', $candidate_path );
+	// Plain permalinks put the route in the query string; there is no path to anchor on.
+	if ( ! preg_match( '#/chip-affiliatewp/v1/webhook/[^/]+/?$#', $own_path ) ) {
+		return false;
+	}
+
+	$route_prefix = (string) preg_replace( '#[^/]+/?$#', '', $own_path );
+	$pattern      = '#^' . preg_quote( $route_prefix, '#' ) . '[^/]+/?$#';
+
+	return (bool) preg_match( $pattern, $candidate_path );
 }
 
 /**
@@ -815,7 +832,7 @@ function chip_affiliatewp_process_locked_instruction_webhook( $payload, $verifie
 				 * row alone keeps the payout list consistent with the payments
 				 * the plugin is willing to make.
 				 */
-				if ( 'MYR' !== chip_affiliatewp_currency() ) {
+				if ( 'MYR' !== chip_affiliatewp_currency() || 'MYR' !== chip_affiliatewp_referral_currency( $referral ) ) {
 					return;
 				}
 

@@ -27,10 +27,17 @@ msgid ""
 " and try again."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:293
+#: includes/class-chip-affiliatewp-payouts.php:753
 msgid ""
 "A different payment already uses this reference at CHIP, so this payout "
 "cannot be sent under it. Each site sharing a CHIP account needs its own "
+"reference prefix."
+msgstr ""
+
+#: includes/class-chip-affiliatewp-payouts.php:781
+msgid ""
+"A different payment already uses this reference at CHIP, so this referral "
+"cannot be paid under it. Each site sharing a CHIP account needs its own "
 "reference prefix."
 msgstr ""
 
@@ -38,11 +45,11 @@ msgstr ""
 msgid "A key is saved. Enter a new one to replace it."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-account.php:247
+#: includes/class-chip-affiliatewp-account.php:237
 msgid "A newer budget allocation request replaced this one."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1576
+#: includes/class-chip-affiliatewp-payouts.php:1758
 msgid ""
 "A payment cannot be processed for this referral since it is not marked as "
 "Unpaid."
@@ -77,8 +84,8 @@ msgstr ""
 msgid "Affiliate #%d"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:401
-#: includes/class-chip-affiliatewp-payouts.php:407
+#: includes/class-chip-affiliatewp-payouts.php:520
+#: includes/class-chip-affiliatewp-payouts.php:526
 msgid "Affiliate commission payout No.%s"
 msgstr ""
 
@@ -114,8 +121,8 @@ msgstr ""
 msgid "Bank Code"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:245
-#: includes/class-chip-affiliatewp-payouts.php:1727
+#: includes/class-chip-affiliatewp-payouts.php:329
+#: includes/class-chip-affiliatewp-payouts.php:1939
 msgid "Bank account is not verified yet (status: %s)."
 msgstr ""
 
@@ -143,8 +150,8 @@ msgid "CHIP Send"
 msgstr ""
 
 #: includes/class-chip-affiliatewp-account.php:43
-#: includes/class-chip-affiliatewp-api.php:314
-#: includes/class-chip-affiliatewp-webhooks.php:265
+#: includes/class-chip-affiliatewp-api.php:286
+#: includes/class-chip-affiliatewp-webhooks.php:282
 msgid "CHIP Send API credentials are not configured."
 msgstr ""
 
@@ -154,11 +161,11 @@ msgid ""
 "are configured."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-api.php:425
+#: includes/class-chip-affiliatewp-api.php:393
 msgid "CHIP Send API error (HTTP %1$s): %2$s"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-api.php:437
+#: includes/class-chip-affiliatewp-api.php:405
 msgid "CHIP Send API returned an unexpected response."
 msgstr ""
 
@@ -177,12 +184,12 @@ msgstr ""
 msgid "CHIP Send did not return a bank account ID."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:475
-#: includes/class-chip-affiliatewp-payouts.php:1806
+#: includes/class-chip-affiliatewp-payouts.php:601
+#: includes/class-chip-affiliatewp-payouts.php:2027
 msgid "CHIP Send did not return a send instruction ID."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:404
+#: includes/class-chip-affiliatewp-webhooks.php:421
 msgid "CHIP Send did not return a webhook ID."
 msgstr ""
 
@@ -199,7 +206,7 @@ msgid ""
 "Payouts stay disabled until it is."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1252
+#: includes/class-chip-affiliatewp-payouts.php:1434
 msgid ""
 "CHIP Send has no record of instruction %s, so it can no longer be tracked. "
 "Any funds it was meant to move were not sent."
@@ -212,7 +219,7 @@ msgid ""
 " The affiliates have not been paid yet."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1011
+#: includes/class-chip-affiliatewp-payouts.php:1193
 msgid "CHIP Send instruction %1$s. %2$s"
 msgstr ""
 
@@ -223,12 +230,12 @@ msgid ""
 "and no real money moves."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-api.php:331
-#: includes/class-chip-affiliatewp-api.php:406
+#: includes/class-chip-affiliatewp-api.php:303
+#: includes/class-chip-affiliatewp-api.php:374
 msgid "CHIP Send is rate limiting this API key. Retry in %d seconds."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:261
+#: includes/class-chip-affiliatewp-webhooks.php:278
 msgid "CHIP Send payout method is not enabled."
 msgstr ""
 
@@ -240,8 +247,8 @@ msgid ""
 "Paid."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:217
-#: includes/class-chip-affiliatewp-payouts.php:1603
+#: includes/class-chip-affiliatewp-payouts.php:301
+#: includes/class-chip-affiliatewp-payouts.php:1785
 msgid ""
 "CHIP Send pays out in MYR only, but this store is set to %s. Change the "
 "currency in AffiliateWP settings to send payouts."
@@ -259,11 +266,11 @@ msgid ""
 "are requeried hourly — but confirmations arrive faster with the webhook."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-account.php:237
+#: includes/class-chip-affiliatewp-account.php:227
 msgid "CHIP did not provide a reason for the expiry."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1673
+#: includes/class-chip-affiliatewp-payouts.php:1873
 msgid ""
 "CHIP has refused every reference tried for this referral (%d so far). "
 "Contact your CHIP account manager about the recipient before trying again."
@@ -291,7 +298,7 @@ msgstr ""
 msgid "Choose your bank."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1743
+#: includes/class-chip-affiliatewp-payouts.php:1955
 msgid "Commission for referral No.%d"
 msgstr ""
 
@@ -394,11 +401,11 @@ msgid ""
 "rather than paid."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:553
+#: includes/class-chip-affiliatewp-webhooks.php:570
 msgid "Malformed payload."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:521
+#: includes/class-chip-affiliatewp-webhooks.php:538
 msgid "Missing signature."
 msgstr ""
 
@@ -410,11 +417,11 @@ msgstr ""
 msgid "No bank details"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:1022
+#: includes/class-chip-affiliatewp-webhooks.php:1039
 msgid "No route was found matching the URL and request method."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:356
+#: includes/class-chip-affiliatewp-payouts.php:448
 msgid ""
 "None of the referrals in this payout are awaiting payment any more, so "
 "nothing was sent."
@@ -424,7 +431,7 @@ msgstr ""
 msgid "Pay affiliate commissions straight to Malaysian bank accounts"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:489
+#: includes/class-chip-affiliatewp-webhooks.php:506
 msgid "Payload too large."
 msgstr ""
 
@@ -451,14 +458,14 @@ msgstr ""
 msgid "Pick a bank from the list. CHIP Send can only pay to the banks shown."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1501
+#: includes/class-chip-affiliatewp-payouts.php:1683
 msgid ""
 "Please enable CHIP Send and add your API credentials before attempting to "
 "process payments."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:127
-#: includes/class-chip-affiliatewp-payouts.php:1588
+#: includes/class-chip-affiliatewp-payouts.php:211
+#: includes/class-chip-affiliatewp-payouts.php:1770
 msgid ""
 "Please enter your CHIP Send API credentials in AffiliateWP → Settings → "
 "Payouts → CHIP Send before attempting to process payments."
@@ -478,6 +485,12 @@ msgstr ""
 
 #: includes/class-chip-affiliatewp-admin.php:749
 msgid "Reference Prefix"
+msgstr ""
+
+#: includes/class-chip-affiliatewp-payouts.php:436
+msgid ""
+"Referral No.%1$d was recorded in %2$s. CHIP Send pays MYR only, so this "
+"payout was not sent."
 msgstr ""
 
 #: includes/class-chip-affiliatewp-admin.php:451
@@ -518,8 +531,8 @@ msgstr ""
 msgid "Secret Key"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:528
-#: includes/class-chip-affiliatewp-webhooks.php:547
+#: includes/class-chip-affiliatewp-webhooks.php:545
+#: includes/class-chip-affiliatewp-webhooks.php:564
 msgid "Signature verification failed."
 msgstr ""
 
@@ -557,7 +570,7 @@ msgstr ""
 msgid "That bank is not supported"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-account.php:243
+#: includes/class-chip-affiliatewp-account.php:233
 msgid ""
 "The 12:00 PM (MYT) approval cut-off for that settlement date passed before "
 "the last approval arrived."
@@ -567,40 +580,40 @@ msgstr ""
 msgid "The last budget allocation expired"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:594
+#: includes/class-chip-affiliatewp-webhooks.php:611
 msgid "The payload is missing a send instruction ID or state."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1824
+#: includes/class-chip-affiliatewp-payouts.php:2045
 msgid ""
 "The payout record could not be created. The referral may already have an "
 "active payout."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:374
+#: includes/class-chip-affiliatewp-payouts.php:466
 msgid "The referrals left in this payout have no payable amount."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-account.php:251
+#: includes/class-chip-affiliatewp-account.php:241
 msgid ""
 "The settlement balance no longer covered the requested amount by the time "
 "the last approval arrived."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:119
-#: includes/class-chip-affiliatewp-payouts.php:183
+#: includes/class-chip-affiliatewp-payouts.php:203
+#: includes/class-chip-affiliatewp-payouts.php:267
 msgid "The specified payout does not exist."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1572
+#: includes/class-chip-affiliatewp-payouts.php:1754
 msgid "The specified referral does not exist."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:163
+#: includes/class-chip-affiliatewp-webhooks.php:180
 msgid "The webhook URL is not publicly reachable from this site."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:194
+#: includes/class-chip-affiliatewp-webhooks.php:211
 msgid ""
 "The webhook endpoint on %1$s is not reachable from outside: %2$s. The "
 "webhook was not registered — fix site reachability or configure payouts "
@@ -611,11 +624,11 @@ msgstr ""
 msgid "The webhook was removed but could not be registered again: %s"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1584
+#: includes/class-chip-affiliatewp-payouts.php:1766
 msgid "There is no affiliate connected to this referral."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1738
+#: includes/class-chip-affiliatewp-payouts.php:1950
 msgid "This affiliate account does not have a payment email."
 msgstr ""
 
@@ -633,7 +646,7 @@ msgid ""
 "payout would fail."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:256
+#: includes/class-chip-affiliatewp-payouts.php:340
 msgid "This affiliate has no payment email on file."
 msgstr ""
 
@@ -644,32 +657,38 @@ msgid ""
 "they do."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:123
+#: includes/class-chip-affiliatewp-payouts.php:207
 msgid "This payout is not a CHIP Send payout."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:200
+#: includes/class-chip-affiliatewp-payouts.php:284
 msgid ""
 "This payout rounds to %s, below the smallest amount CHIP Send can transfer."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1225
+#: includes/class-chip-affiliatewp-payouts.php:1407
 msgid ""
 "This payout was submitted in %s mode, but this site no longer has CHIP Send "
 "API credentials for that mode. Restore them and the payout will settle on "
 "its next check."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1580
+#: includes/class-chip-affiliatewp-payouts.php:1762
 msgid ""
 "This referral is already attached to a payout. Resolve that payout to pay it"
 " again."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1614
+#: includes/class-chip-affiliatewp-payouts.php:1814
 msgid ""
 "This referral rounds to %s, below the smallest amount CHIP Send can "
 "transfer."
+msgstr ""
+
+#: includes/class-chip-affiliatewp-payouts.php:1803
+msgid ""
+"This referral was recorded in %s. CHIP Send pays MYR only, so it cannot be "
+"paid through CHIP Send."
 msgstr ""
 
 #: includes/class-chip-affiliatewp-failures.php:159
@@ -701,7 +720,7 @@ msgstr ""
 msgid "Webhook not set up yet (%s)"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:517
+#: includes/class-chip-affiliatewp-webhooks.php:534
 msgid "Webhook signature verification is not configured yet."
 msgstr ""
 
@@ -719,7 +738,7 @@ msgstr ""
 msgid "You do not have permission to convert balance."
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1497
+#: includes/class-chip-affiliatewp-payouts.php:1679
 msgid "You do not have permission to process payouts."
 msgstr ""
 
@@ -751,7 +770,7 @@ msgid "[%s] A CHIP Send payout needs your attention"
 msgstr ""
 
 #: includes/class-chip-affiliatewp-admin.php:814
-#: includes/class-chip-affiliatewp-payouts.php:1226
+#: includes/class-chip-affiliatewp-payouts.php:1408
 msgid "live"
 msgstr ""
 
@@ -760,11 +779,11 @@ msgstr ""
 msgid "live mode"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-api.php:427
+#: includes/class-chip-affiliatewp-api.php:395
 msgid "request failed"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-payouts.php:1226
+#: includes/class-chip-affiliatewp-payouts.php:1408
 msgid "test"
 msgstr ""
 
@@ -777,7 +796,7 @@ msgstr ""
 msgid "test-mode"
 msgstr ""
 
-#: includes/class-chip-affiliatewp-webhooks.php:195
+#: includes/class-chip-affiliatewp-webhooks.php:212
 msgid "this site"
 msgstr ""
 

@@ -58,10 +58,11 @@ function chip_affiliatewp_credentials( $mode = null ) {
 /**
  * Whether valid-looking CHIP Send credentials are configured.
  *
+ * @param string|null $mode Optional. 'test' or 'live'; null uses the current mode.
  * @return bool
  */
-function chip_affiliatewp_has_credentials() {
-	$credentials = chip_affiliatewp_credentials();
+function chip_affiliatewp_has_credentials( $mode = null ) {
+	$credentials = chip_affiliatewp_credentials( $mode );
 
 	return '' !== $credentials['api_key'] && '' !== $credentials['secret_key'];
 }

@@ -23,7 +23,15 @@ if ( defined( 'WP_PLUGIN_DIR' ) ) {
 	}
 }
 
-require WP_UNINSTALL_PLUGIN;
+// WP_UNINSTALL_PLUGIN is the plugin's basename relative to the plugins
+// directory (for example `chip-for-affiliatewp/chip-for-affiliatewp.php`), not
+// an absolute path. A bare `require` resolves against the current working
+// directory — `/wp-admin` for a plugin deletion, the shell's directory for
+// WP-CLI — so it misses the file and fatal-errors before any cleanup below
+// runs. Resolve it against WP_PLUGIN_DIR, the way WordPress does itself.
+if ( defined( 'WP_PLUGIN_DIR' ) ) {
+	require_once WP_PLUGIN_DIR . '/' . WP_UNINSTALL_PLUGIN;
+}
 
 /*
  * Settings keys, per mode where the plugin stores them per mode.

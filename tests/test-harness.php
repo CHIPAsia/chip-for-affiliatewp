@@ -157,7 +157,12 @@ function as_unschedule_all_actions( $hook, $args = array(), $group = '' ) {
 }
 
 function rest_url( $path = '' ) {
-	return ( empty( $GLOBALS['__is_ssl'] ) ? 'http://' : 'https://' ) . 'example.test/' . ltrim( $path, '/' );
+	// Mirrors WordPress: the REST route lives under `/wp-json/`. A multisite
+	// subsite puts its own path in front of it, which is what the webhook
+	// ownership check has to tell apart, so `__site_path` can prepend one.
+	$site_path = (string) ( $GLOBALS['__site_path'] ?? '' );
+
+	return ( empty( $GLOBALS['__is_ssl'] ) ? 'http://' : 'https://' ) . 'example.test/' . ltrim( $site_path, '/' ) . 'wp-json/' . ltrim( $path, '/' );
 }
 
 class WP_REST_Server {
@@ -825,6 +830,13 @@ class Fake_Referral {
 	public $status;
 	public $description;
 	public $payout_id;
+
+	/*
+	 * AffiliateWP records a currency on every referral. Empty means "written
+	 * before the column existed", which the plugin falls back to the store's
+	 * currency for.
+	 */
+	public $currency = '';
 
 	public function __construct( $id, $affiliate_id, $amount, $status = 'unpaid', $payout_id = 0 ) {
 		$this->ID           = $id;
@@ -1661,7 +1673,7 @@ $GLOBALS['__http_queue'][] = array( 'match' => '/send/bank_accounts', 'code' => 
 $GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
 $GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'POST', 'code' => 400, 'body' => array( 'message' => 'reference must be unique', 'code' => 400 ) );
 // ...and the list-by-reference finds the original instruction.
-$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 888, 'state' => 'executing', 'reference' => 'XT-PO-' . $payout_id ) ) ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 888, 'state' => 'executing', 'reference' => 'XT-PO-' . $payout_id, 'amount' => '45.00', 'bank_account_id' => 84 ) ) ) );
 $result = chip_affiliatewp_submit_payout( $payout_id );
 $row = affwp_get_payout( $payout_id );
 check( 'conflict resolved by adopting existing instruction', true === $result && 888 === (int) ( chip_affiliatewp_payout_data( $row )['instruction_id'] ?? 0 ) );
@@ -3658,7 +3670,7 @@ $GLOBALS['__chip_bank_lookup_override'] = array( 'id' => 84, 'status' => 'verifi
 
 $GLOBALS['__referral_rows'][201] = new Fake_Referral( 201, 3, '4.00', 'unpaid', 0 );
 $GLOBALS['__http_queue'] = array();
-$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 7100, 'state' => 'executing', 'reference' => 'XT-R-201' ) ) ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 7100, 'state' => 'executing', 'reference' => 'XT-R-201', 'amount' => '4.00', 'bank_account_id' => 84 ) ) ) );
 chip_affiliatewp_pay_single_referral( 201 );
 
 $posts = 0;
@@ -3738,7 +3750,7 @@ $GLOBALS['__referral_rows'][210] = new Fake_Referral( 210, 3, '6.00', 'unpaid', 
 $GLOBALS['__http_queue'] = array();
 $GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
 $GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'POST', 'code' => 422, 'body' => array( 'message' => array( 'Reference already exists' ), 'code' => 422 ) );
-$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 8001, 'state' => 'executing', 'reference' => 'XT-PO-' . $payout_id ) ) ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 8001, 'state' => 'executing', 'reference' => 'XT-PO-' . $payout_id, 'amount' => '6.00', 'bank_account_id' => 84 ) ) ) );
 
 $result = chip_affiliatewp_submit_payout( $payout_id );
 
@@ -9840,12 +9852,23 @@ check(
 	array() === $dupes
 );
 
-// The specific guard that was duplicated must appear once.
+// The specific guard that was duplicated must have one implementation, and
+// that implementation must be the one every adoption path calls.
 $submit_src = (string) file_get_contents( $chip_root . '/includes/class-chip-affiliatewp-payouts.php' );
 
 check(
-	'the ownership guard is not duplicated',
-	1 === substr_count( $submit_src, "if ( ! chip_affiliatewp_instruction_belongs_to_payout( \$payout, \$existing ) ) {" )
+	'the ownership guard has one implementation',
+	1 === substr_count( $submit_src, 'function chip_affiliatewp_adopt_owned_instruction(' )
+);
+
+check(
+	'the adoption helper checks ownership before adopting',
+	1 === substr_count( $submit_src, 'if ( ! chip_affiliatewp_instruction_belongs_to_payout( $payout, $instruction ) ) {' )
+);
+
+check(
+	'both batch adoption paths go through the ownership helper',
+	2 === substr_count( $submit_src, 'chip_affiliatewp_adopt_owned_instruction( $payout_id, $payout, $existing, $mode )' )
 );
 
 echo "\n== Test 129: every tag in the failure email resolves ==\n";
@@ -10977,6 +11000,217 @@ $GLOBALS['__http_queue'][] = array( 'match' => '/send/bank_accounts/77', 'method
 $deleted_live = chip_affiliatewp_delete_superseded_bank_account( 3, 77, 'live' );
 check( 'the live account is still protected', false === $deleted_live );
 
+echo "\n== Test 146: a duplicate-reference POST never adopts another site's instruction ==\n";
+reset_state();
+
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]         = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__user_meta'][7]['payment_account_number'] = '157380112229';
+$GLOBALS['__user_meta'][7]['payment_bank_code']      = 'MBBEMYKL';
+$GLOBALS['__chip_bank_lookup_override'] = array( 'id' => 84, 'status' => 'verified', 'reference' => chip_affiliatewp_bank_reference( 3 ) );
+
+$payout_id = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 3100 ),
+		'amount'        => '7.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][3100] = new Fake_Referral( 3100, 3, '7.00', 'unpaid', $payout_id );
+
+/*
+ * The pre-flight lookup misses - it can fail, or another worker can create the
+ * instruction between it and the POST. The POST is then refused as a
+ * duplicate, and the follow-up lookup finds an instruction whose amount and
+ * recipient belong to another installation sharing the CHIP account.
+ * Adopting that one would mark this payout, and its referral, paid for money
+ * that went to the other site's bank account.
+ */
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'POST', 'code' => 422, 'body' => array( 'message' => 'Reference already exists', 'code' => 422 ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 9500, 'state' => 'completed', 'reference' => 'XT-PO-' . $payout_id, 'amount' => '999.00', 'bank_account_id' => 4242 ) ) ) );
+$GLOBALS['__http_log'] = array();
+
+$result = chip_affiliatewp_submit_payout( $payout_id );
+
+$payout = affwp_get_payout( $payout_id );
+$data   = chip_affiliatewp_payout_data( $payout );
+
+check( 'the raced foreign instruction is refused', is_wp_error( $result ) );
+check( 'the refusal names the reference conflict', false !== strpos( (string) $payout->description, 'reference at CHIP' ) );
+check( 'the foreign instruction id is not stored', empty( $data['instruction_id'] ) );
+check( 'the foreign completed instruction did not pay the payout', 'paid' !== $payout->status );
+check( 'the referral was not marked paid', 'paid' !== $GLOBALS['__referral_rows'][3100]->status );
+check( 'the conflict is classified as a data error', 'data_error' === ( $payout->failure_class ?? '' ) );
+
+echo "\n== Test 147: the single-referral path adopts only its own instruction ==\n";
+reset_state();
+
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]         = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__user_meta'][7]['payment_account_number'] = '157380112229';
+$GLOBALS['__user_meta'][7]['payment_bank_code']      = 'MBBEMYKL';
+$GLOBALS['__chip_bank_lookup_override'] = array( 'id' => 84, 'status' => 'verified', 'reference' => chip_affiliatewp_bank_reference( 3 ) );
+
+$GLOBALS['__referral_rows'][3200] = new Fake_Referral( 3200, 3, '4.00', 'unpaid', 0 );
+
+// Same reference, different amount and recipient: another site's instruction.
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 9600, 'state' => 'completed', 'reference' => 'XT-R-3200', 'amount' => '400.00', 'bank_account_id' => 4242 ) ) ) );
+$GLOBALS['__http_log'] = array();
+
+$foreign = chip_affiliatewp_pay_single_referral( 3200 );
+
+check( 'a foreign single-referral instruction is refused', is_wp_error( $foreign ) && 'chip_reference_conflict' === $foreign->get_error_code() );
+check( 'it creates no payout row', array() === array_values( array_filter( $GLOBALS['__payout_rows'], function ( $p ) { return 9600 === (int) $p->service_id; } ) ) );
+check( 'it sends nothing', array() === array_values( array_filter( $GLOBALS['__http_log'], function ( $e ) { return 'POST' === ( $e['method'] ?? '' ); } ) ) );
+check( 'the referral stays unpaid', 'unpaid' === $GLOBALS['__referral_rows'][3200]->status );
+
+// Its own instruction is still adopted.
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 9601, 'state' => 'executing', 'reference' => 'XT-R-3200', 'amount' => '4.00', 'bank_account_id' => 84 ) ) ) );
+
+$own = chip_affiliatewp_pay_single_referral( 3200 );
+
+check( 'its own single-referral instruction is adopted', true === $own );
+$own_rows = array_values( array_filter( $GLOBALS['__payout_rows'], function ( $p ) { return 9601 === (int) $p->service_id; } ) );
+check( 'adoption creates the payout', 1 === count( $own_rows ) );
+
+echo "\n== Test 148: a referral's own currency decides whether it can be paid ==\n";
+reset_state();
+
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]         = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__user_meta'][7]['payment_account_number'] = '157380112229';
+$GLOBALS['__user_meta'][7]['payment_bank_code']      = 'MBBEMYKL';
+$GLOBALS['__chip_bank_lookup_override'] = array( 'id' => 84, 'status' => 'verified', 'reference' => chip_affiliatewp_bank_reference( 3 ) );
+
+/*
+ * The store is on MYR, but this referral was recorded while it was on USD.
+ * AffiliateWP keeps the currency on the referral, and CHIP Send reads a bare
+ * amount as ringgit, so paying this one would send the wrong figure.
+ */
+$GLOBALS['__referral_rows'][3300] = new Fake_Referral( 3300, 3, '4.00', 'unpaid', 0 );
+$GLOBALS['__referral_rows'][3300]->currency = 'USD';
+
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_log']   = array();
+
+$single = chip_affiliatewp_pay_single_referral( 3300 );
+
+check( 'a USD referral is refused on a MYR store', is_wp_error( $single ) && 'chip_currency_unsupported' === $single->get_error_code() );
+check( 'the refusal names the referral currency', false !== strpos( $single->get_error_message(), 'USD' ) );
+check( 'no instruction is sent for it', array() === array_values( array_filter( $GLOBALS['__http_log'], function ( $e ) { return 'POST' === ( $e['method'] ?? '' ); } ) ) );
+
+// A batch that mixes currencies is refused as a whole rather than sent.
+$payout_id = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 3301, 3302 ),
+		'amount'        => '10.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][3301] = new Fake_Referral( 3301, 3, '5.00', 'unpaid', $payout_id );
+$GLOBALS['__referral_rows'][3302] = new Fake_Referral( 3302, 3, '5.00', 'unpaid', $payout_id );
+$GLOBALS['__referral_rows'][3301]->currency = 'MYR';
+$GLOBALS['__referral_rows'][3302]->currency = 'USD';
+
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_log']   = array();
+
+$batch = chip_affiliatewp_submit_payout( $payout_id );
+
+check( 'a mixed-currency payout is refused', is_wp_error( $batch ) );
+check( 'the mixed-currency payout fails', 'failed' === affwp_get_payout( $payout_id )->status );
+check( 'the failure names the offending currency', false !== strpos( (string) affwp_get_payout( $payout_id )->description, 'USD' ) );
+check( 'nothing is sent for a mixed-currency payout', array() === array_values( array_filter( $GLOBALS['__http_log'], function ( $e ) { return 'POST' === ( $e['method'] ?? '' ); } ) ) );
+
+echo "\n== Test 149: a referral dropped from a payout is detached from it ==\n";
+reset_state();
+
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]         = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__user_meta'][7]['payment_account_number'] = '157380112229';
+$GLOBALS['__user_meta'][7]['payment_bank_code']      = 'MBBEMYKL';
+$GLOBALS['__chip_bank_lookup_override'] = array( 'id' => 84, 'status' => 'verified', 'reference' => chip_affiliatewp_bank_reference( 3 ) );
+
+$payout_id = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 3400, 3401 ),
+		'amount'        => '10.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][3400] = new Fake_Referral( 3400, 3, '4.00', 'unpaid', $payout_id );
+$GLOBALS['__referral_rows'][3401] = new Fake_Referral( 3401, 3, '6.00', 'paid', $payout_id );
+
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'POST', 'code' => 200, 'body' => array( 'id' => 9700, 'state' => 'received' ) );
+
+chip_affiliatewp_submit_payout( $payout_id );
+
+$sent_body = null;
+foreach ( $GLOBALS['__http_log'] as $call ) {
+	if ( 'POST' === $call['method'] && false !== strpos( $call['url'], '/send/send_instructions' ) ) {
+		$sent_body = is_string( $call['body'] ) ? json_decode( $call['body'], true ) : $call['body'];
+	}
+}
+
+check( 'the reduced amount is what is sent', is_array( $sent_body ) && '4.00' === $sent_body['amount'] );
+check( 'the dropped referral is detached from the payout', 0 === (int) $GLOBALS['__referral_rows'][3401]->payout_id );
+check( 'the dropped referral keeps its own status', 'paid' === $GLOBALS['__referral_rows'][3401]->status );
+check( 'the retained referral still belongs to the payout', $payout_id === (int) $GLOBALS['__referral_rows'][3400]->payout_id );
+
+echo "\n== Test 150: another subsite's webhook is not mistaken for this one ==\n";
+reset_state();
+
+$GLOBALS['__options']['chip_webhook_secret'] = 'fixed-secret-a';
+$GLOBALS['__site_path'] = 'site-a/';
+
+$own_url = chip_affiliatewp_webhook_url();
+
+check( 'the webhook URL carries the subsite path', false !== strpos( $own_url, '/site-a/wp-json/chip-affiliatewp/v1/webhook/' ) );
+check( 'a regenerated secret on the same subsite is ours', true === chip_affiliatewp_webhook_url_belongs_to_site( 'http://example.test/site-a/wp-json/chip-affiliatewp/v1/webhook/older-secret' ) );
+check( "another subsite's webhook is not ours", false === chip_affiliatewp_webhook_url_belongs_to_site( 'http://example.test/site-b/wp-json/chip-affiliatewp/v1/webhook/fixed-secret-a' ) );
+check( 'a lookalike path prefix is not ours', false === chip_affiliatewp_webhook_url_belongs_to_site( 'http://example.test/site-a-evil/wp-json/chip-affiliatewp/v1/webhook/fixed-secret-a' ) );
+
+unset( $GLOBALS['__site_path'] );
+
+echo "\n== Test 151: the credentials check honours the mode it is asked about ==\n";
+reset_state();
+
+$GLOBALS['__options']['chip_test_mode']        = 1;
+$GLOBALS['__options']['chip_live_api_key']     = 'live-key';
+$GLOBALS['__options']['chip_live_secret_key']  = 'live-secret';
+$GLOBALS['__options']['chip_test_api_key']     = '';
+$GLOBALS['__options']['chip_test_secret_key']  = '';
+
+check( 'the current mode has no credentials', false === chip_affiliatewp_has_credentials() );
+check( 'the live mode does have credentials', true === chip_affiliatewp_has_credentials( 'live' ) );
+check( 'the test mode has none', false === chip_affiliatewp_has_credentials( 'test' ) );
+
+echo "\n== Test 152: uninstall resolves the plugin bootstrap against WP_PLUGIN_DIR ==\n";
+
+$uninstall_src = (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' );
+
+check(
+	'uninstall loads the bootstrap from the plugins directory',
+	false !== strpos( $uninstall_src, "require_once WP_PLUGIN_DIR . '/' . WP_UNINSTALL_PLUGIN;" )
+);
+
+check(
+	'uninstall does not require the plugin-relative basename directly',
+	0 === preg_match( '/\brequire(_once)?\s+WP_UNINSTALL_PLUGIN\s*;/', $uninstall_src )
+);
+
 /*
  * A floor on the number of checks that must run.
  *
@@ -10987,7 +11221,7 @@ check( 'the live account is still protected', false === $deleted_live );
  *
  * Raise this whenever checks are added; a drop below it is a failure.
  */
-$chip_min_checks = 1155;
+$chip_min_checks = 1200;
 
 check(
 	'the harness ran at least ' . $chip_min_checks . ' checks (got ' . ( $passes + count( $failures ) ) . ')',
