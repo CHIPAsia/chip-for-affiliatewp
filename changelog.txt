@@ -3,6 +3,16 @@
 All notable changes to this plugin are recorded here. The readme.txt shipped
 with the plugin carries only the latest release's entries.
 
+= 1.2.3 - 2026-12-09 =
+* Security: adopting an instruction found by reference (the retry after a lost reply) skipped the ownership check in the batch path, while the single-referral path had none at all. A reference is unique per CHIP account, not per site, so a merchant running two installs on one account could adopt the other install's instruction and mark its own referrals paid for money that went to the other site's recipient. Both paths now go through one gate: the instruction's amount, and its destination account when both sides state one, must be the payout's.
+* Security: webhook ownership compared host and the trailing route only, so on multisite every subsite matched and one subsite's registration or Reset could repoint or delete another's webhook. The comparison is anchored on this site's own path prefix; the secret segment stays opaque.
+* Fixed: the MYR guard read the store currency only. AffiliateWP records a currency on every referral, so a store that switched currency could pay an older referral's figure as ringgit. The batch path, the single-referral path and the inbound webhook path now check the referral's own currency, falling back to the store for rows written before the column existed.
+* Fixed: a referral dropped from a partially payable payout kept its payout id. It was listed as unpaid and could never be paid: the single-referral path refused it as attached, and the next batch skipped it. Dropped referrals are detached from that payout only.
+* Fixed: uninstall.php required WP_UNINSTALL_PLUGIN as a path relative to the working directory, which is /wp-admin on a plugin deletion. The require missed and fatal-errored before any cleanup ran, so a deleted plugin left its API keys, webhook record and CHIP webhook behind.
+* Fixed: the settings cleanup was wrapped in a function_exists() guard that also required affwp_get_affiliates(), which AffiliateWP does not define. The block was dead code on every install, so even a successful uninstall left every chip_* setting, including the API keys. The guard is gone; the block only edits an option.
+* Fixed: chip_affiliatewp_has_credentials() ignored the environment passed to it, so the account summary could report credentials for the wrong environment. It takes $mode now.
+* Changed: the harness covers each of these (1230 checks) and every guard was verified to bite by removing it and watching the matching checks fail.
+
 = 1.2.2 - 2026-12-04 =
 * Changed: checksum version 1 support is removed. `chip_affiliatewp_checksum_v1()` and the `chip_affiliatewp_checksum_version` filter are gone, and `chip_affiliatewp_request()` signs version 2 unconditionally. Version 1 signed only `{epoch}{api_key}` — it bound nothing of the request, so a checksum observed once could be replayed on a different call for the length of the epoch window; keeping the code path alive meant keeping a replayable path alive. No install is affected: 1.2.1 was never released, so no site can have pinned v1 through the filter.
 * Changed: the harness now asserts v2 as the only scheme (1189 checks); the v1 vector and the pin test are gone with the code they covered.
