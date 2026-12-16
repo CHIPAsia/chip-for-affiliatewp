@@ -4,7 +4,7 @@ Tags: affiliatewp, affiliates, payouts, chip send, malaysia
 Requires at least: 7.1
 Tested up to: 7.2
 Requires PHP: 7.1
-Stable tag: 1.2.3
+Stable tag: 1.2.4
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -60,16 +60,16 @@ In the CHIP portal under Control → Settings → Applications. The secret key i
 
 == Changelog ==
 
-= 1.2.3 =
-* Security: a payout whose CHIP reference was already used by another payment could be marked as paid against that other payment. Payouts now only accept an existing instruction when its amount and destination account are the ones being paid, so a refused reference becomes a failed payout you can see instead of money leaving for someone else.
-* Security: the plugin's webhook was identified by name when one was already registered, which every install shares. On a site with more than one WordPress installation on the same CHIP account, registering or resetting the webhook could take over or delete another site's. Ownership is decided by the callback URL's own site path now.
-* Fixed: payouts are refused when the referral was recorded in a currency other than MYR, instead of sending its number as ringgit.
-* Fixed: a referral dropped from a partly payable payout stayed stuck on that payout and could never be paid afterwards.
-* Fixed: deleting the plugin fatal-errored before cleaning up, and the cleanup that removes the API keys never ran at all. Both are fixed: an uninstall now removes the settings, the cached bank details and the registered webhook.
-* Fixed: removing one site's webhook no longer touches another site's on the same CHIP account.
-* Changed: every CHIP Send request is signed with checksum version 2 (method, path and query, a hash of the exact body, the epoch, a single-use nonce and the API key). The version 1 scheme, which bound nothing but the key, is gone; no released version ever offered a way to pin it.
+= 1.2.4 =
+* Security: a payout marked failed could still be holding a live instruction at CHIP, and nothing came back to reconcile it — a retry could then pay the same referral twice. Failed payouts that still carry an instruction are rechecked hourly, and failing a payout never releases a referral a newer payout has already paid.
+* Security: the inbound webhook chose its branch from an unsigned header, so a replayed delivery could be steered into the bank-account branch; the payload's own shape decides now. Repeated failed signature checks from one address are refused with 429 after 30 a minute.
+* Security: the single-referral create path stored CHIP's receipt URL without validating it; every path validates it now, and only https URLs on CHIP's own domains are kept.
+* Fixed: an instruction CHIP no longer holds (404) now fails the payout and releases its referrals instead of requerying forever.
+* Fixed: an oversized Retry-After from the API could silence a path for years — it is capped at an hour, and the rate-limit window is kept per environment (test/live).
+* Fixed: webhook backoff and the generated webhook URL secret were written to memory only, so every admin load re-probed CHIP. They are saved now.
+* Fixed: the bank-account in-use guard ignored failed payouts holding a live instruction, so a replaced account could be deleted under a transfer.
 
 == Upgrade Notice ==
 
-= 1.2.3 =
-Closes two ways a payout could settle the wrong instruction when several sites share one CHIP account, refuses payouts recorded in a non-MYR currency, and fixes an uninstall that left the API keys behind. Requests are now signed with checksum version 2 only (this is the first release that ships it). No settings, keys or payment-method configuration need re-entering; payouts already submitted are unaffected.
+= 1.2.4 =
+Hardens failed-payout reconciliation so a live instruction cannot be lost behind a failed payout, tightens the webhook handler and the stored receipt link, and fixes the retry backoff and rate-limit handling. No settings, keys or payment-method configuration need re-entering.

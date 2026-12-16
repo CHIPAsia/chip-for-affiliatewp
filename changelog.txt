@@ -3,6 +3,20 @@
 All notable changes to this plugin are recorded here. The readme.txt shipped
 with the plugin carries only the latest release's entries.
 
+= 1.2.4 - 2026-12-16 =
+* Security: a payout marked failed can still hold a live instruction at CHIP (the submission timed out after CHIP accepted it). chip_affiliatewp_apply_instruction() reported that combination as terminal, so the requery loop stopped and a missed webhook left the instruction unreconciled — a retry could pay the same referral a second time. It is no longer terminal, and the hourly sweep now requeries failed payouts that still carry an instruction id or service id (never ones with neither: a failed payout is never resubmitted by the sweep).
+* Security: failing a payout releases its referrals with affwp_set_referral_status( rid, 'unpaid' ), which reverses the affiliate's earnings on a referral that is already paid. A payout can now be failed more than once (the sweep above requeries failed rows), so the release loop skips referrals that are paid or attached to a different payout.
+* Security: the webhook Event-Type header is not covered by the RSA signature (only the raw body is). A signed instruction delivery replayed with Event-Type: bank_account_status was routed into the bank-account branch; the payload shape now decides first — a body with an instruction id and state is always an instruction.
+* Security: failed webhook signature checks are counted per REMOTE_ADDR (30 a minute, filter chip_affiliatewp_webhook_failure_limit) and the next request from that address is refused with 429 before any RSA verification. Successful verifications are not counted, so CHIP's own deliveries are never throttled.
+* Security: the single-referral create path stored CHIP's receipt_url in the payout's invoice link without validation; chip_affiliatewp_safe_receipt_url() is now applied there and on the completed transition, and it accepts https only on chip-in.asia hosts.
+* Security: the bank-account in-use guard now also counts failed payouts holding a live instruction, so a replaced account is not deleted under a transfer.
+* Fixed: a 404 on the instruction requery now fails the payout and releases its referrals, instead of requerying an id that can never answer.
+* Fixed: Retry-After / data.retry_after from the API is clamped (default 3600s, filter chip_affiliatewp_max_retry_after) and the rate-limit transient key includes the environment, so a test-mode 429 cannot silence live calls.
+* Fixed: the webhook flow's settings writes (backoff timestamp, cleared id, generated webhook URL secret) did not persist — AffiliateWP's settings->set() only saves when told to — so every admin load re-probed CHIP.
+* Fixed: uninstall detaches update_option_affwp_settings listeners before rewriting affwp_settings, so the cleanup cannot be re-saved by the plugin's own hook.
+* Changed: the release zip now ships changelog.txt alongside readme.txt.
+* Changed: the harness covers each fix (1250 checks).
+
 = 1.2.3 - 2026-12-09 =
 * Security: adopting an instruction found by reference (the retry after a lost reply) skipped the ownership check in the batch path, while the single-referral path had none at all. A reference is unique per CHIP account, not per site, so a merchant running two installs on one account could adopt the other install's instruction and mark its own referrals paid for money that went to the other site's recipient. Both paths now go through one gate: the instruction's amount, and its destination account when both sides state one, must be the payout's.
 * Security: webhook ownership compared host and the trailing route only, so on multisite every subsite matched and one subsite's registration or Reset could repoint or delete another's webhook. The comparison is anchored on this site's own path prefix; the secret segment stays opaque.
