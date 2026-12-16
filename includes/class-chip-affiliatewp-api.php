@@ -232,6 +232,20 @@ function chip_affiliatewp_rate_limit_info( $response, $data = null ) {
 		$retry_after = max( 0, (int) $data['data']['retry_after'] );
 	}
 
+	if ( null !== $retry_after ) {
+		/*
+		 * Retry-After is supplied by the API (or anyone able to answer for
+		 * it). Honouring an unbounded value would let one 429 park every
+		 * later call on this path for years, so the window is capped; the
+		 * plugin retries on its own sweep once the cap has passed.
+		 */
+		$max_retry_after = (int) apply_filters( 'chip_affiliatewp_max_retry_after', 3600 );
+
+		if ( $max_retry_after > 0 ) {
+			$retry_after = min( $retry_after, $max_retry_after );
+		}
+	}
+
 	foreach ( array(
 		'x-ratelimit-limit'     => 'limit',
 		'x-ratelimit-remaining' => 'remaining',
@@ -254,12 +268,18 @@ function chip_affiliatewp_rate_limit_info( $response, $data = null ) {
 /**
  * Returns the transient key that remembers a rate-limit window.
  *
- * @param string $method HTTP method.
- * @param string $path   API path.
+ * The mode is part of the key: test and live are separate CHIP accounts with
+ * separate limits, so a 429 in one must not silence the other.
+ *
+ * @param string      $method HTTP method.
+ * @param string      $path   API path.
+ * @param string|null $mode   Optional. 'test' or 'live'; null uses the current mode.
  * @return string
  */
-function chip_affiliatewp_rate_limit_transient_key( $method, $path ) {
-	return 'chip_affiliatewp_ratelimit_' . md5( strtoupper( (string) $method ) . '|' . (string) $path );
+function chip_affiliatewp_rate_limit_transient_key( $method, $path, $mode = null ) {
+	$mode = in_array( $mode, array( 'test', 'live' ), true ) ? $mode : chip_affiliatewp_current_mode();
+
+	return 'chip_affiliatewp_ratelimit_' . md5( strtoupper( (string) $method ) . '|' . (string) $path . '|' . $mode );
 }
 
 /**
@@ -292,7 +312,7 @@ function chip_affiliatewp_request( $method, $path, $body = array(), $query = arr
 	 * stops calling until the window clears instead of collecting more 429s
 	 * (which the payout retry sweep would otherwise do one by one).
 	 */
-	$limit_key = chip_affiliatewp_rate_limit_transient_key( $method, $path );
+	$limit_key = chip_affiliatewp_rate_limit_transient_key( $method, $path, $mode );
 	$wait      = get_transient( $limit_key );
 
 	if ( is_numeric( $wait ) && (int) $wait > 0 ) {

@@ -995,6 +995,32 @@ function chip_affiliatewp_fail_payout( $payout_id, $reason, $error_code = '', $h
 		);
 
 		foreach ( chip_affiliatewp_payout_referral_ids( $payout ) as $referral_id ) {
+			$referral = affwp_get_referral( $referral_id );
+
+			if ( ! $referral ) {
+				continue;
+			}
+
+			/*
+			 * A payout can reach this function more than once: the hourly
+			 * sweep requeries a failed payout that still holds an
+			 * instruction, and a 404 there fails it again. By then the
+			 * referral may have been paid by a retry under a newer payout —
+			 * releasing it again would flip a paid referral back to unpaid
+			 * (and reverse the affiliate's earnings) while the newer payout
+			 * stays paid, so the referral could be paid a second time.
+			 *
+			 * Only release a referral this payout still owns, and never one
+			 * that is already settled.
+			 */
+			if ( 'paid' === $referral->status ) {
+				continue;
+			}
+
+			if ( ! empty( $referral->payout_id ) && absint( $referral->payout_id ) !== absint( $payout_id ) ) {
+				continue;
+			}
+
 			affwp_set_referral_status( $referral_id, 'unpaid' );
 
 			/*
@@ -1099,11 +1125,13 @@ function chip_affiliatewp_apply_instruction( $payout_id, $instruction ) {
 
 	// A failed payout is not necessarily terminal at CHIP: the instruction may
 	// exist there and later complete (e.g. the create call timed out after the
-	// server accepted it). Let a completed/rejected delivery heal the record so
-	// AffiliateWP's auto-retry of failed payouts cannot pay the referral twice.
+	// server accepted it). Never report it as terminal here — the caller reads
+	// that flag to stop requerying and rescheduling, which would leave the
+	// instruction unreconciled after a missed webhook and let AffiliateWP's
+	// auto-retry pay the referral a second time. Returning false keeps the
+	// requery alive so a later completed/rejected state heals the record.
 	if ( 'failed' === $payout->status && ! chip_affiliatewp_state_is_settled( $state ) ) {
-		// Still in flight or unknown: acknowledge the delivery without changes.
-		return true;
+		return false;
 	}
 
 	$data                 = chip_affiliatewp_payout_data( $payout );
@@ -1170,7 +1198,7 @@ function chip_affiliatewp_apply_instruction( $payout_id, $instruction ) {
 				array(
 					'status'               => 'paid',
 					'service_id'           => (int) chip_affiliatewp_array_value( $instruction, 'id', $data['instruction_id'] ?? 0 ),
-					'service_invoice_link' => (string) chip_affiliatewp_array_value( $data, 'receipt_url', '' ),
+					'service_invoice_link' => chip_affiliatewp_safe_receipt_url( (string) chip_affiliatewp_array_value( $data, 'receipt_url', '' ) ),
 				),
 				'',
 				'payout'
@@ -1487,7 +1515,8 @@ function chip_affiliatewp_check_payout_status( $payout_id, $reschedule = true ) 
 }
 
 /**
- * Hourly sweep: requery and retry CHIP payouts stuck in processing.
+ * Hourly sweep: requery and retry CHIP payouts stuck in processing, plus
+ * failed payouts whose CHIP instruction is still live.
  *
  * Covers missed webhooks and submissions that never landed. Bounded on
  * purpose: each requery costs one API call, so an unbounded sweep on a busy
@@ -1521,7 +1550,15 @@ function chip_affiliatewp_sweep_processing_payouts() {
 	$payouts = affiliate_wp()->affiliates->payouts->get_payouts(
 		array(
 			'payout_method' => 'chip',
-			'status'        => 'processing',
+
+			/*
+			 * Failed payouts are included on purpose: a failed payout can
+			 * still hold a live instruction at CHIP (the create call timed
+			 * out after CHIP accepted it). Requerying it is what heals the
+			 * record, and without it a missed webhook leaves the instruction
+			 * invisible to the retry that would pay the referral twice.
+			 */
+			'status'        => array( 'processing', 'failed' ),
 			'number'        => $window,
 			'orderby'       => 'payout_id',
 			'order'         => 'ASC',
@@ -1555,8 +1592,18 @@ function chip_affiliatewp_sweep_processing_payouts() {
 			continue;
 		}
 
+		$data = chip_affiliatewp_payout_data( $payout );
+
+		/*
+		 * A failed payout with no instruction left has nothing to reconcile
+		 * at CHIP, and check_payout_status() would resubmit it - never do
+		 * that from the sweep: only a retry may send again.
+		 */
+		if ( 'failed' === $payout->status && empty( $data['instruction_id'] ) && empty( $payout->service_id ) ) {
+			continue;
+		}
+
 		// Respect the per-payout backoff when a recent check already happened.
-		$data    = chip_affiliatewp_payout_data( $payout );
 		$against = chip_affiliatewp_parse_utc( chip_affiliatewp_array_value( $data, 'last_checked', '' ) );
 
 		/*
@@ -2027,7 +2074,8 @@ function chip_affiliatewp_pay_single_referral( $referral_id ) {
 		return new WP_Error( 'chip_instruction_failed', __( 'CHIP Send did not return a send instruction ID.', 'chip-for-affiliatewp' ) );
 	}
 
-	$state = (string) chip_affiliatewp_array_value( $response, 'state', 'received' );
+	$state       = (string) chip_affiliatewp_array_value( $response, 'state', 'received' );
+	$receipt_url = chip_affiliatewp_safe_receipt_url( chip_affiliatewp_array_value( $response, 'receipt_url', '' ) );
 
 	$payout_id = affwp_add_payout(
 		array(
@@ -2037,7 +2085,7 @@ function chip_affiliatewp_pay_single_referral( $referral_id ) {
 			'payout_method'        => 'chip',
 			'status'               => 'processing',
 			'service_id'           => (int) $response['id'],
-			'service_invoice_link' => (string) chip_affiliatewp_array_value( $response, 'receipt_url', '' ),
+			'service_invoice_link' => $receipt_url,
 		)
 	);
 
@@ -2052,7 +2100,7 @@ function chip_affiliatewp_pay_single_referral( $referral_id ) {
 			'instruction_id' => (int) $response['id'],
 			'reference'      => substr( $reference, 0, 40 ),
 			'state'          => $state,
-			'receipt_url'    => chip_affiliatewp_safe_receipt_url( chip_affiliatewp_array_value( $response, 'receipt_url', '' ) ),
+			'receipt_url'    => $receipt_url,
 			'referral_ids'   => array( $referral_id ),
 			'last_checked'   => gmdate( 'Y-m-d H:i:s' ),
 			'poll_count'     => 0,

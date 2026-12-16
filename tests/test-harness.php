@@ -593,6 +593,10 @@ class Fake_WP_Settings {
 		foreach ( (array) $settings as $k => $v ) {
 			$GLOBALS['__options'][ $k ] = $v;
 		}
+		$GLOBALS['__settings_set_calls'][] = array(
+			'keys' => array_keys( (array) $settings ),
+			'save' => $save,
+		);
 		return true;
 	}
 	public function register_section( ...$args ) {
@@ -1173,6 +1177,7 @@ function reset_state() {
 	$GLOBALS['__payout_meta']     = array();
 	$GLOBALS['__referral_meta']   = array();
 	$GLOBALS['__mail']            = array();
+	$GLOBALS['__settings_set_calls'] = array();
 	unset( $GLOBALS['__chip_bank_lookup_override'] );
 
 	$GLOBALS['__options']['chip_payouts']     = 1;
@@ -1822,7 +1827,8 @@ $result = chip_affiliatewp_apply_instruction(
 check( 'completed heals failed payout', true === $result );
 check( 'payout now paid', 'paid' === affiliate_wp()->affiliates->payouts->get_item( $fail_payout_id )->status );
 check( 'referral healed to paid', 'paid' === $GLOBALS['__referral_rows'][14]->status );
-// Non-terminal state on a failed payout must NOT resurrect it, just acknowledge.
+// Non-terminal state on a failed payout must NOT resurrect it, and must NOT
+// report terminal: false keeps the requery/reschedule loop alive.
 $fail2 = affiliate_wp()->affiliates->payouts->add(
 	array(
 		'affiliate_id'  => 3,
@@ -1834,8 +1840,8 @@ $fail2 = affiliate_wp()->affiliates->payouts->add(
 );
 $GLOBALS['__referral_rows'][15] = new Fake_Referral( 15, 3, '5.00', 'unpaid', $fail2 );
 check(
-	'executing delivery on failed payout acknowledged without changes',
-	true === chip_affiliatewp_apply_instruction( $fail2, array( 'id' => 7002, 'state' => 'executing' ) )
+	'executing delivery on failed payout is not terminal and changes nothing',
+	false === chip_affiliatewp_apply_instruction( $fail2, array( 'id' => 7002, 'state' => 'executing' ) )
 		&& 'failed' === affiliate_wp()->affiliates->payouts->get_item( $fail2 )->status
 );
 
@@ -11242,7 +11248,7 @@ check(
  *
  * Raise this whenever checks are added; a drop below it is a failure.
  */
-$chip_min_checks = 1200;
+$chip_min_checks = 1205;
 
 check(
 	'the harness ran at least ' . $chip_min_checks . ' checks (got ' . ( $passes + count( $failures ) ) . ')',
@@ -11379,6 +11385,194 @@ $requests_after_fetch = count( $GLOBALS['__http_log'] );
 chip_affiliatewp_get_latest_send_limit( 'test' );
 
 check( 'the second read is served from cache', count( $GLOBALS['__http_log'] ) === $requests_after_fetch );
+
+echo "\n== Test 153: security audit regressions ==\n";
+
+/*
+ * The single-referral create path used to copy CHIP's raw receipt_url into the
+ * payout row's service_invoice_link (rendered as the admin drawer's link)
+ * while validating it everywhere else.
+ */
+reset_state();
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]          = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__user_meta'][7]['payment_account_number'] = '157380112229';
+$GLOBALS['__user_meta'][7]['payment_bank_code']      = 'MBBEMYKL';
+$GLOBALS['__referral_rows'][91] = new Fake_Referral( 91, 3, '75.25', 'unpaid', 0 );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/bank_accounts', 'code' => 200, 'body' => array( 'results' => array( array( 'id' => 84, 'status' => 'verified', 'reference' => chip_affiliatewp_bank_reference( 3 ) ) ) ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
+$GLOBALS['__http_queue'][] = array(
+	'match'  => '/send/send_instructions',
+	'method' => 'POST',
+	'code'   => 200,
+	'body'   => array( 'id' => 700, 'state' => 'received', 'receipt_url' => 'javascript:alert(1)' ),
+);
+$result = chip_affiliatewp_pay_single_referral( 91 );
+check( 'single pay succeeded with hostile receipt url', true === $result );
+
+$hostile_row = null;
+foreach ( $GLOBALS['__payout_rows'] as $p ) {
+	if ( 700 === (int) $p->service_id ) {
+		$hostile_row = $p;
+	}
+}
+check( 'single-referral create stores no raw receipt URL as invoice link', $hostile_row && '' === (string) ( $hostile_row->service_invoice_link ?? '' ) );
+
+/*
+ * A failed payout whose instruction is still in flight is not terminal: the
+ * requery must keep going and reschedule, otherwise a missed webhook plus
+ * AffiliateWP's auto-retry pays the referral twice.
+ */
+reset_state();
+$failed = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 601 ),
+		'amount'        => '4.00',
+		'payout_method' => 'chip',
+		'status'        => 'failed',
+	)
+);
+$GLOBALS['__referral_rows'][601] = new Fake_Referral( 601, 3, '4.00', 'unpaid', $failed );
+chip_affiliatewp_update_payout_data( $failed, array( 'instruction_id' => 7301, 'state' => 'executing', 'mode' => 'test', 'last_checked' => gmdate( 'Y-m-d H:i:s', time() - 3600 ) ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions/7301', 'method' => 'GET', 'code' => 200, 'body' => array( 'id' => 7301, 'state' => 'executing' ) );
+chip_affiliatewp_check_payout_status( $failed );
+$failed_data = chip_affiliatewp_payout_data( affwp_get_payout( $failed ) );
+check( 'failed payout with live instruction stays failed on requery', 'failed' === affwp_get_payout( $failed )->status );
+check( 'failed payout requery records a check attempt and reschedules', (int) ( $failed_data['poll_count'] ?? 0 ) >= 1 && ! empty( $GLOBALS['__as_scheduled'] ) );
+
+// The hourly sweep now picks up failed payouts carrying a live instruction.
+chip_affiliatewp_update_payout_data( $failed, array( 'instruction_id' => 7301, 'state' => 'executing', 'mode' => 'test', 'last_checked' => gmdate( 'Y-m-d H:i:s', time() - 3600 ) ) );
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_log']   = array();
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions/7301', 'method' => 'GET', 'code' => 200, 'body' => array( 'id' => 7301, 'state' => 'completed' ) );
+chip_affiliatewp_sweep_processing_payouts();
+check( 'sweep heals a failed payout with a live instruction', 'paid' === affwp_get_payout( $failed )->status );
+
+// A failed payout with no instruction must never be resubmitted by the sweep.
+reset_state();
+$dead = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 602 ),
+		'amount'        => '4.00',
+		'payout_method' => 'chip',
+		'status'        => 'failed',
+	)
+);
+$GLOBALS['__referral_rows'][602] = new Fake_Referral( 602, 3, '4.00', 'unpaid', $dead );
+$GLOBALS['__http_log'] = array();
+chip_affiliatewp_sweep_processing_payouts();
+$sweep_posts = array_filter( $GLOBALS['__http_log'], function ( $l ) { return 'POST' === ( $l['method'] ?? '' ) && false !== strpos( $l['url'], 'send_instructions' ); } );
+check( 'sweep does not resubmit a failed payout without an instruction', array() === $sweep_posts && 'failed' === affwp_get_payout( $dead )->status );
+
+/*
+ * Retry-After from the API is capped, and the rate-limit window is keyed per
+ * mode so a test-mode 429 cannot silence live calls (and vice versa).
+ */
+reset_state();
+$GLOBALS['__http_queue'][] = array(
+	'match'   => '/send/send_instructions',
+	'method'  => 'POST',
+	'code'    => 429,
+	'body'    => array( 'message' => 'Too many requests.' ),
+	'headers' => array( 'Retry-After' => '99999999' ),
+);
+$clamped = chip_affiliatewp_request( 'POST', '/send/send_instructions', array( 'amount' => 10 ), array(), 'test' );
+$clamped_data = is_wp_error( $clamped ) ? $clamped->get_error_data() : array();
+check( 'an oversized Retry-After is capped', 3600 === (int) ( $clamped_data['retry_after'] ?? 0 ) );
+check( 'rate-limit windows are separate per mode', chip_affiliatewp_rate_limit_transient_key( 'POST', '/x', 'test' ) !== chip_affiliatewp_rate_limit_transient_key( 'POST', '/x', 'live' ) );
+check( 'the clamped window does not block the other mode', ! is_wp_error( chip_affiliatewp_request( 'GET', '/send/send_instructions/1', array(), array(), 'live' ) ) || 'chip_rate_limited' !== chip_affiliatewp_request( 'GET', '/send/send_instructions/1', array(), array(), 'live' )->get_error_code() );
+
+/*
+ * Webhook backoff must be persisted: AffiliateWP's settings->set() only saves
+ * when $save is passed, so a memory-only write made every admin load re-probe.
+ */
+reset_state();
+$GLOBALS['__probe_response'] = new WP_Error( 'http_request_failed', 'down' );
+$GLOBALS['__http_queue'][] = array( 'match' => '/webhooks', 'code' => 200, 'body' => array( 'results' => array() ) );
+chip_affiliatewp_ensure_webhook();
+$backoff_persisted = false;
+foreach ( $GLOBALS['__settings_set_calls'] as $set_call ) {
+	if ( in_array( 'chip_webhook_checked_test', $set_call['keys'], true ) && true === $set_call['save'] ) {
+		$backoff_persisted = true;
+	}
+}
+check( 'webhook backoff is persisted with save=true', $backoff_persisted );
+
+/*
+ * The bank-account in-use guard must also see failed payouts that still hold a
+ * live instruction, or the superseded account is deleted under a transfer.
+ */
+reset_state();
+$in_use_failed = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 603 ),
+		'amount'        => '4.00',
+		'payout_method' => 'chip',
+		'status'        => 'failed',
+	)
+);
+chip_affiliatewp_update_payout_data( $in_use_failed, array( 'instruction_id' => 7302, 'bank_account_id' => 700, 'state' => 'executing', 'mode' => 'test' ) );
+check( 'a failed payout with a live instruction protects its bank account', true === chip_affiliatewp_bank_account_is_in_use( 3, 700, 'test' ) );
+
+/*
+ * Failing a payout that is already failed happens now that the hourly sweep
+ * requeries failed payouts: a 404 there calls fail_payout() a second time. By
+ * then a retry may have paid the referral under a newer payout — releasing it
+ * again would flip a paid referral to unpaid (reversing the affiliate's
+ * earnings) while the newer payout stays paid, so it could be paid twice.
+ */
+reset_state();
+$old_failed = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 701 ),
+		'amount'        => '4.00',
+		'payout_method' => 'chip',
+		'status'        => 'failed',
+	)
+);
+$repaid_by = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 701 ),
+		'amount'        => '4.00',
+		'payout_method' => 'chip',
+		'status'        => 'paid',
+	)
+);
+$GLOBALS['__referral_rows'][701] = new Fake_Referral( 701, 3, '4.00', 'paid', $repaid_by );
+
+chip_affiliatewp_fail_payout( $old_failed, 'CHIP Send has no record of instruction 9', 'chip_instruction_not_found', 404 );
+
+$repaid = affwp_get_referral( 701 );
+check( 're-failing an old payout leaves a referral paid by a newer payout alone', 'paid' === $repaid->status && (int) $repaid->payout_id === (int) $repaid_by );
+
+// The control: a referral still attached to the payout being failed is released.
+reset_state();
+$fresh_failed = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 702 ),
+		'amount'        => '9.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][702] = new Fake_Referral( 702, 3, '9.00', 'unpaid', $fresh_failed );
+
+chip_affiliatewp_fail_payout( $fresh_failed, 'CHIP Send has no record of instruction 10', 'chip_instruction_not_found', 404 );
+
+$released = affwp_get_referral( 702 );
+check( 'failing a payout still releases the referral it owns', 'unpaid' === $released->status && 0 === (int) $released->payout_id );
+
+// Uninstall must detach the plugin's own settings-write callback before writing.
+check(
+	'uninstall detaches its settings-write hook before rewriting affwp_settings',
+	false !== strpos( $uninstall_src, "remove_all_actions( 'update_option_affwp_settings' )" )
+);
 
 echo "PASSES: {$passes}  FAILURES: " . count( $failures ) . "\n";
 if ( $failures ) {
