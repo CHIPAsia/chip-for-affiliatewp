@@ -490,12 +490,21 @@ function chip_affiliatewp_bank_account_is_in_use( $affiliate_id, $account_id, $m
 
 	$mode = in_array( $mode, array( 'test', 'live' ), true ) ? $mode : null;
 
+	/*
+	 * Failed payouts are included: a failed payout can still hold a live
+	 * instruction at CHIP (submission timed out after CHIP accepted it), and
+	 * deleting the account it pays into would interfere with that transfer.
+	 * Newest first with a generous window so a busy affiliate cannot push an
+	 * in-flight row out of view.
+	 */
 	$payouts = affiliate_wp()->affiliates->payouts->get_payouts(
 		array(
 			'affiliate_id'  => absint( $affiliate_id ),
 			'payout_method' => 'chip',
-			'status'        => 'processing',
-			'number'        => 50,
+			'status'        => array( 'processing', 'failed' ),
+			'number'        => 200,
+			'orderby'       => 'payout_id',
+			'order'         => 'DESC',
 		)
 	);
 

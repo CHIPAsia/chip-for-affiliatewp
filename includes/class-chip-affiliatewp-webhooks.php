@@ -99,7 +99,7 @@ function chip_affiliatewp_webhook_secret() {
 
 	if ( ! is_string( $secret ) || '' === $secret ) {
 		$secret = bin2hex( random_bytes( 16 ) );
-		affiliate_wp()->settings->set( array( 'chip_webhook_secret' => $secret ) );
+		affiliate_wp()->settings->set( array( 'chip_webhook_secret' => $secret ), true );
 	}
 
 	return $secret;
@@ -295,15 +295,15 @@ function chip_affiliatewp_ensure_webhook( $force = false ) {
 
 			if ( is_wp_error( $details ) ) {
 				// Gone or errored; fall through to discovery below.
-				affiliate_wp()->settings->set( array( $keys['id'] => '' ) );
+				affiliate_wp()->settings->set( array( $keys['id'] => '' ), true );
 			} elseif ( (string) chip_affiliatewp_array_value( $details, 'callback_url' ) === $url ) {
 				$public_key = (string) chip_affiliatewp_array_value( $details, 'public_key', '' );
 
 				if ( '' !== $public_key ) {
-					affiliate_wp()->settings->set( array( $keys['key'] => $public_key ) );
+					affiliate_wp()->settings->set( array( $keys['key'] => $public_key ), true );
 				}
 
-				affiliate_wp()->settings->set( array( $keys['checked'] => time() ) );
+				affiliate_wp()->settings->set( array( $keys['checked'] => time() ), true );
 
 				return true;
 			}
@@ -359,7 +359,7 @@ function chip_affiliatewp_ensure_webhook( $force = false ) {
 	$reachable = chip_affiliatewp_site_publicly_reachable();
 
 	if ( is_wp_error( $reachable ) ) {
-		affiliate_wp()->settings->set( array( $keys['checked'] => time() ) );
+		affiliate_wp()->settings->set( array( $keys['checked'] => time() ), true );
 
 		return $reachable;
 	}
@@ -409,7 +409,7 @@ function chip_affiliatewp_ensure_webhook( $force = false ) {
 		}
 
 		if ( is_wp_error( $response ) ) {
-			affiliate_wp()->settings->set( array( $keys['checked'] => time() ) );
+			affiliate_wp()->settings->set( array( $keys['checked'] => time() ), true );
 
 			return $response;
 		}

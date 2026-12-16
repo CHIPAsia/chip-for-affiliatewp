@@ -128,6 +128,14 @@ if ( is_array( $chip_affwp_settings ) ) {
 	}
 
 	if ( $chip_changed ) {
+		/*
+		 * Detach the plugin's own update_option_affwp_settings callback
+		 * before writing: if AffiliateWP is inactive during uninstall its
+		 * Settings object has not refreshed yet, and the plugin callback
+		 * would re-save the pre-clean array through ensure_webhook(),
+		 * resurrecting the very keys being removed.
+		 */
+		remove_all_actions( 'update_option_affwp_settings' );
 		update_option( 'affwp_settings', $chip_affwp_settings );
 	}
 }
