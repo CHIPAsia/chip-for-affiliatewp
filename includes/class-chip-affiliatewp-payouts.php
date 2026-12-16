@@ -995,6 +995,32 @@ function chip_affiliatewp_fail_payout( $payout_id, $reason, $error_code = '', $h
 		);
 
 		foreach ( chip_affiliatewp_payout_referral_ids( $payout ) as $referral_id ) {
+			$referral = affwp_get_referral( $referral_id );
+
+			if ( ! $referral ) {
+				continue;
+			}
+
+			/*
+			 * A payout can reach this function more than once: the hourly
+			 * sweep requeries a failed payout that still holds an
+			 * instruction, and a 404 there fails it again. By then the
+			 * referral may have been paid by a retry under a newer payout —
+			 * releasing it again would flip a paid referral back to unpaid
+			 * (and reverse the affiliate's earnings) while the newer payout
+			 * stays paid, so the referral could be paid a second time.
+			 *
+			 * Only release a referral this payout still owns, and never one
+			 * that is already settled.
+			 */
+			if ( 'paid' === $referral->status ) {
+				continue;
+			}
+
+			if ( ! empty( $referral->payout_id ) && absint( $referral->payout_id ) !== absint( $payout_id ) ) {
+				continue;
+			}
+
 			affwp_set_referral_status( $referral_id, 'unpaid' );
 
 			/*

@@ -11517,6 +11517,57 @@ $in_use_failed = affiliate_wp()->affiliates->payouts->add(
 chip_affiliatewp_update_payout_data( $in_use_failed, array( 'instruction_id' => 7302, 'bank_account_id' => 700, 'state' => 'executing', 'mode' => 'test' ) );
 check( 'a failed payout with a live instruction protects its bank account', true === chip_affiliatewp_bank_account_is_in_use( 3, 700, 'test' ) );
 
+/*
+ * Failing a payout that is already failed happens now that the hourly sweep
+ * requeries failed payouts: a 404 there calls fail_payout() a second time. By
+ * then a retry may have paid the referral under a newer payout — releasing it
+ * again would flip a paid referral to unpaid (reversing the affiliate's
+ * earnings) while the newer payout stays paid, so it could be paid twice.
+ */
+reset_state();
+$old_failed = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 701 ),
+		'amount'        => '4.00',
+		'payout_method' => 'chip',
+		'status'        => 'failed',
+	)
+);
+$repaid_by = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 701 ),
+		'amount'        => '4.00',
+		'payout_method' => 'chip',
+		'status'        => 'paid',
+	)
+);
+$GLOBALS['__referral_rows'][701] = new Fake_Referral( 701, 3, '4.00', 'paid', $repaid_by );
+
+chip_affiliatewp_fail_payout( $old_failed, 'CHIP Send has no record of instruction 9', 'chip_instruction_not_found', 404 );
+
+$repaid = affwp_get_referral( 701 );
+check( 're-failing an old payout leaves a referral paid by a newer payout alone', 'paid' === $repaid->status && (int) $repaid->payout_id === (int) $repaid_by );
+
+// The control: a referral still attached to the payout being failed is released.
+reset_state();
+$fresh_failed = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 702 ),
+		'amount'        => '9.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][702] = new Fake_Referral( 702, 3, '9.00', 'unpaid', $fresh_failed );
+
+chip_affiliatewp_fail_payout( $fresh_failed, 'CHIP Send has no record of instruction 10', 'chip_instruction_not_found', 404 );
+
+$released = affwp_get_referral( 702 );
+check( 'failing a payout still releases the referral it owns', 'unpaid' === $released->status && 0 === (int) $released->payout_id );
+
 // Uninstall must detach the plugin's own settings-write callback before writing.
 check(
 	'uninstall detaches its settings-write hook before rewriting affwp_settings',
