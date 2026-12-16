@@ -176,7 +176,12 @@ function chip_affiliatewp_safe_receipt_url( $url ) {
 
 	$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
 
-	if ( 'https' !== $scheme && 'http' !== $scheme ) {
+	/*
+	 * https only: the receipt link is rendered in the admin and emailed, and an
+	 * http URL would be a downgrade on a connection the rest of the plugin
+	 * (and CHIP) serves over https.
+	 */
+	if ( 'https' !== $scheme ) {
 		return '';
 	}
 

@@ -9458,7 +9458,6 @@ $accepted = array(
 	'https://api.chip-in.asia/receipt/abc',
 	'https://staging-api.chip-in.asia/receipt/abc',
 	'https://a.b.c.chip-in.asia/r',
-	'http://chip-in.asia/r',
 	// DNS is case-insensitive, so an upper-case host is the same host.
 	'https://CHIP-IN.ASIA/r',
 );
@@ -9484,6 +9483,9 @@ $rejected = array(
 	'https://evil.com#.chip-in.asia',
 	// A userinfo segment does not change where the link goes.
 	'https://chip-in.asia@evil.com/r',
+	// Plain http: the receipt link must not downgrade.
+	'http://chip-in.asia/r',
+	'http://api.chip-in.asia/receipt/abc',
 	// Non-http schemes.
 	'javascript:alert(1)',
 	'data:text/html,<script>alert(1)</script>',
@@ -11573,6 +11575,93 @@ check(
 	'uninstall detaches its settings-write hook before rewriting affwp_settings',
 	false !== strpos( $uninstall_src, "remove_all_actions( 'update_option_affwp_settings' )" )
 );
+
+echo "\n== Test 154: audit residuals — signed body drives the branch, bad signatures throttled ==\n";
+
+/*
+ * The Event-Type header is not covered by the signature. A signed instruction
+ * delivery replayed with Event-Type: bank_account_status must still be handled
+ * as an instruction, never steered into the bank-account branch.
+ */
+reset_state();
+$pair = openssl_pkey_new( array( 'private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA ) );
+openssl_pkey_export( $pair, $priv );
+$GLOBALS['__options']['chip_payouts']                 = 1;
+$GLOBALS['__options']['chip_webhook_secret']          = 'fixedharnesssecret000000000000000000';
+$GLOBALS['__options']['chip_webhook_public_key_test'] = openssl_pkey_get_details( $pair )['key'];
+$GLOBALS['__options']['chip_test_mode']               = 1;
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7] = new Fake_User( 7, 'affiliate@test.dev' );
+
+$steered_payout = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 950 ),
+		'amount'        => '8.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][950] = new Fake_Referral( 950, 3, '8.00', 'unpaid', $steered_payout );
+chip_affiliatewp_update_payout_data( $steered_payout, array( 'instruction_id' => 9950, 'state' => 'executing', 'mode' => 'test' ) );
+
+$steered = chip_affiliatewp_handle_webhook(
+	__chip_signed_request(
+		array( 'id' => 9950, 'state' => 'completed', 'reference' => 'XT-PO-' . $steered_payout ),
+		$priv,
+		'bank_account_status'
+	)
+);
+
+check( 'a signed instruction body is handled as an instruction whatever the Event-Type header says', is_array( $steered ) && true === ( $steered['response']['handled'] ?? null ), is_array( $steered ) ? var_export( $steered['response']['handled'] ?? null, true ) : 'wp_error' );
+check( 'that payout settles', 'paid' === affwp_get_payout( $steered_payout )->status );
+
+/*
+ * Failed verifications are throttled per caller address: the 31st bad attempt
+ * is refused before any RSA work; a different address is unaffected.
+ */
+reset_state();
+$GLOBALS['__options']['chip_webhook_public_key_test'] = openssl_pkey_get_details( $pair )['key'];
+$GLOBALS['__options']['chip_webhook_secret']          = 'fixedharnesssecret000000000000000000';
+$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+
+for ( $attempt = 0; $attempt < 30; $attempt++ ) {
+	$bad = new Fake_Request();
+	$bad->body = '{"id":1,"state":"completed"}';
+	$bad->headers['HTTP_X_SIGNATURE'] = base64_encode( 'bogus' );
+	$bad->headers['HTTP_EVENT_TYPE']  = 'send_instruction_status';
+	$res = chip_affiliatewp_handle_webhook( $bad );
+}
+
+$over = new Fake_Request();
+$over->body = '{"id":1,"state":"completed"}';
+$over->headers['HTTP_X_SIGNATURE'] = base64_encode( 'bogus' );
+$over->headers['HTTP_EVENT_TYPE']  = 'send_instruction_status';
+$over_result = chip_affiliatewp_handle_webhook( $over );
+
+check( 'the 31st failed verification is refused with 429', is_wp_error( $over_result ) && 'chip_webhook_rate_limited' === $over_result->get_error_code() && 429 === ( $over_result->get_error_data()['status'] ?? 0 ) );
+
+// Another address still gets a normal answer (not the throttle).
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+$other = chip_affiliatewp_handle_webhook( $over );
+check( 'a different caller address is not throttled', 'chip_webhook_rate_limited' !== ( is_wp_error( $other ) ? $other->get_error_code() : '' ) );
+
+// A valid delivery from the throttled address is still verified: failures only count against failures.
+$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+reset_state();
+$GLOBALS['__options']['chip_payouts']                 = 1;
+$GLOBALS['__options']['chip_webhook_secret']          = 'fixedharnesssecret000000000000000000';
+$GLOBALS['__options']['chip_webhook_public_key_test'] = openssl_pkey_get_details( $pair )['key'];
+$GLOBALS['__options']['chip_test_mode']               = 1;
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7] = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__referral_rows'][951] = new Fake_Referral( 951, 3, '8.00', 'unpaid', 0 );
+
+$good = chip_affiliatewp_handle_webhook(
+	__chip_signed_request( array( 'id' => 9951, 'state' => 'received' ), $priv )
+);
+check( 'a valid signed delivery still passes (no failure recorded)', is_array( $good ) && true === ( $good['response']['handled'] ?? null ) );
+unset( $_SERVER['REMOTE_ADDR'] );
 
 echo "PASSES: {$passes}  FAILURES: " . count( $failures ) . "\n";
 if ( $failures ) {

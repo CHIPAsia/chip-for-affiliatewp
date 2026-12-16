@@ -478,6 +478,19 @@ function chip_affiliatewp_webhook_public_key( $mode = null ) {
 }
 
 /**
+ * Counts one failed webhook signature check against the caller's address.
+ *
+ * The window is a fixed minute: enough for a legitimate client to mistype a
+ * signature twice, short enough that a throttled attacker recovers on its own.
+ *
+ * @param string $failure_key Transient key for the caller's address.
+ * @return void
+ */
+function chip_affiliatewp_note_webhook_signature_failure( $failure_key ) {
+	set_transient( $failure_key, (int) get_transient( $failure_key ) + 1, MINUTE_IN_SECONDS );
+}
+
+/**
  * Handles inbound CHIP Send webhooks.
  *
  * Deliveries are verified with the RSA X-Signature (SHA512, PKCS#1 v1.5,
@@ -492,6 +505,21 @@ function chip_affiliatewp_handle_webhook( $request ) {
 	$raw        = (string) $request->get_body();
 	$signature  = (string) $request->get_header( 'X-Signature' );
 	$event_type = (string) $request->get_header( 'Event-Type' );
+
+	/*
+	 * Only failed verifications are counted, so a real CHIP delivery is never
+	 * throttled by a flood: a caller who keeps sending bad signatures from one
+	 * address stops costing RSA verifications after a handful of attempts.
+	 * REMOTE_ADDR, not a forwarding header: the latter is caller-controlled and
+	 * would let the attacker pick a fresh bucket per request.
+	 */
+	$client_ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+	$failure_key   = 'chip_affiliatewp_webhook_failures_' . md5( $client_ip );
+	$failure_limit = (int) apply_filters( 'chip_affiliatewp_webhook_failure_limit', 30 );
+
+	if ( $failure_limit > 0 && (int) get_transient( $failure_key ) >= $failure_limit ) {
+		return new WP_Error( 'chip_webhook_rate_limited', __( 'Too many failed webhook verifications.', 'chip-for-affiliatewp' ), array( 'status' => 429 ) );
+	}
 
 	/*
 	 * Bound the body before doing any crypto. The URL carries a per-site
@@ -535,6 +563,8 @@ function chip_affiliatewp_handle_webhook( $request ) {
 	}
 
 	if ( '' === $signature ) {
+		chip_affiliatewp_note_webhook_signature_failure( $failure_key );
+
 		return new WP_Error( 'chip_webhook_missing_signature', __( 'Missing signature.', 'chip-for-affiliatewp' ), array( 'status' => 401 ) );
 	}
 
@@ -542,6 +572,8 @@ function chip_affiliatewp_handle_webhook( $request ) {
 	$signature_bytes = (string) base64_decode( $signature, true );
 
 	if ( '' === $signature_bytes ) {
+		chip_affiliatewp_note_webhook_signature_failure( $failure_key );
+
 		return new WP_Error( 'chip_webhook_invalid_signature', __( 'Signature verification failed.', 'chip-for-affiliatewp' ), array( 'status' => 401 ) );
 	}
 
@@ -561,6 +593,8 @@ function chip_affiliatewp_handle_webhook( $request ) {
 	}
 
 	if ( '' === $verified_mode ) {
+		chip_affiliatewp_note_webhook_signature_failure( $failure_key );
+
 		return new WP_Error( 'chip_webhook_invalid_signature', __( 'Signature verification failed.', 'chip-for-affiliatewp' ), array( 'status' => 401 ) );
 	}
 
@@ -591,7 +625,17 @@ function chip_affiliatewp_handle_webhook( $request ) {
 	 * source of truth. Nothing is written from the payload itself, so a payload
 	 * we do not fully recognise cannot corrupt the cache.
 	 */
-	if ( 'bank_account_status' === $event_type ) {
+
+	/*
+	 * The Event-Type header is not covered by the signature — only the raw body
+	 * is. The branch is therefore chosen from the payload's own shape first: a
+	 * body carrying an instruction id and state is always an instruction, no
+	 * matter what the header says. Without this, a replayed signed delivery
+	 * could be steered into the bank-account branch by editing the header.
+	 */
+	$is_instruction_payload = isset( $payload['state'] ) && ! empty( $payload['id'] );
+
+	if ( 'bank_account_status' === $event_type && ! $is_instruction_payload ) {
 		chip_affiliatewp_forget_cached_bank_account_from_webhook( $payload );
 
 		return rest_ensure_response( array( 'handled' => 'bank_account_refreshed' ) );
