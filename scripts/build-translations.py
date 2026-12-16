@@ -82,6 +82,7 @@ TRANSLATIONS = {
     'Register this URL as a CHIP Send webhook (event hooks: send_instruction_status). Paste the webhook public key from the CHIP portal into the Webhook Public Key field above.': 'Daftarkan URL ini sebagai webhook CHIP Send (event hooks: send_instruction_status). tampal kunci awam webhook dari portal CHIP ke dalam medan Kunci Awam Webhook di atas.',
     'The webhook URL (%1$s) is not reachable: %2$s. The webhook was not registered — fix site reachability or configure payouts without webhooks (the hourly requery sweep still works).': 'URL webhook (%1$s) tidak dapat dicapai: %2$s. Webhook tidak didaftarkan — baiki kebolehcapaian laman atau konfigurasi pembayaran tanpa webhook (sapuan requery setiap jam tetap berfungsi).',
     'Webhook signature verification is not configured yet.': 'Pengesahan tandatangan webhook belum dikonfigurasi.',
+    'Too many failed webhook verifications.': 'Terlalu banyak percubaan pengesahan webhook yang gagal.',
     'Missing signature.': 'Tandatangan tiada.',
     'The configured webhook public key is not valid.': 'Kunci awam webhook yang dikonfigurasi tidak sah.',
     'Signature verification failed.': 'Pengesahan tandatangan gagal.',
