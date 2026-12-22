@@ -954,6 +954,7 @@ function chip_affiliatewp_bank_codes() {
 		'OCBCMYKL' => 'OCBC Bank Berhad',
 		'PBBEMYKL' => 'Public Bank Berhad',
 		'RHBBMYKL' => 'RHB Bank Berhad',
+		'SCCHMYKL' => 'RYT Bank',
 		'SCBLMYKX' => 'Standard Chartered Bank Malaysia Berhad',
 		'SMBCMYKL' => 'Sumitomo Mitsui Banking Corporation (M) Berhad',
 		'TNGDMYNB' => 'Touch \'n Go eWallet',
