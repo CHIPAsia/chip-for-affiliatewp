@@ -1020,6 +1020,15 @@ function affwp_update_referral_meta( $referral_id, $key, $value, $prev_value = '
 	return true;
 }
 
+function affwp_delete_referral_meta( $referral_id, $key = '' ) {
+	if ( '' === $key ) {
+		unset( $GLOBALS['__referral_meta'][ (int) $referral_id ] );
+	} else {
+		unset( $GLOBALS['__referral_meta'][ (int) $referral_id ][ $key ] );
+	}
+	return true;
+}
+
 function affwp_get_referral( $referral_id ) {
 	return $GLOBALS['__referral_rows'][ (int) $referral_id ] ?? false;
 }
@@ -1125,6 +1134,9 @@ add_filter(
 class Fake_Request {
 	public $body;
 	public $headers = array();
+	public $url_params = array();
+	public $body_params = array();
+	public $query_params = array();
 
 	public function get_body() {
 		return $this->body;
@@ -1132,6 +1144,18 @@ class Fake_Request {
 	public function get_header( $name ) {
 		$key = 'HTTP_' . strtoupper( str_replace( '-', '_', $name ) );
 		return $this->headers[ $key ] ?? '';
+	}
+	public function get_url_params() {
+		return $this->url_params;
+	}
+	public function get_param( $key ) {
+		if ( array_key_exists( $key, $this->body_params ) ) {
+			return $this->body_params[ $key ];
+		}
+		if ( array_key_exists( $key, $this->query_params ) ) {
+			return $this->query_params[ $key ];
+		}
+		return $this->url_params[ $key ] ?? null;
 	}
 }
 
@@ -4655,6 +4679,7 @@ $GLOBALS['__options']['chip_test_mode'] = 1;
 
 // A single referral was submitted without a payout row; its webhook arrives.
 $GLOBALS['__referral_rows'][800] = new Fake_Referral( 800, 3, '11.00', 'unpaid', 0 );
+$GLOBALS['__referral_meta'][800]['chip_pending_reference'] = 'XT-R-800';
 
 $webhook_body = array(
 	'id'        => 9900,
@@ -6072,6 +6097,7 @@ $GLOBALS['__users'][7]         = new Fake_User( 7, 'affiliate@test.dev' );
  * arriving together each find nothing and each create a row.
  */
 $GLOBALS['__referral_rows'][1400] = new Fake_Referral( 1400, 3, '11.00', 'unpaid', 0 );
+$GLOBALS['__referral_meta'][1400]['chip_pending_reference'] = 'XT-R-1400';
 
 $payload = array(
 	'id'        => 8800,
@@ -6116,6 +6142,7 @@ $GLOBALS['__options']['chip_test_secret_key'] = 'ts';
 $GLOBALS['__affiliates_map'][3] = 7;
 $GLOBALS['__users'][7]         = new Fake_User( 7, 'affiliate@test.dev' );
 $GLOBALS['__referral_rows'][1401] = new Fake_Referral( 1401, 3, '11.00', 'unpaid', 0 );
+$GLOBALS['__referral_meta'][1401]['chip_pending_reference'] = 'XT-R-1401';
 
 $before = count( $GLOBALS['__payout_rows'] );
 
@@ -7115,7 +7142,7 @@ $GLOBALS['__payout_rows'][9951] = (object) array(
 	'status'        => 'processing',
 	'payout_method' => 'chip',
 	'service_id'    => 0,
-	'description'   => wp_json_encode( array( 'mode' => 'test' ) ),
+	'description'   => wp_json_encode( array( 'mode' => 'test', 'reference' => 'XT-PO-9951' ) ),
 );
 
 $GLOBALS['__referral_rows'][2351] = new Fake_Referral( 2351, 5, '20.00', 'unpaid', 9951 );
@@ -7383,6 +7410,7 @@ $GLOBALS['__affiliates_map'][3] = 7;
 $GLOBALS['__users'][7]         = new Fake_User( 7, 'affiliate@test.dev' );
 
 $GLOBALS['__referral_rows'][2201] = new Fake_Referral( 2201, 3, '15.00', 'unpaid', 0 );
+$GLOBALS['__referral_meta'][2201]['chip_pending_reference'] = 'XT-R-2201';
 
 $before = count( $GLOBALS['__payout_rows'] );
 
@@ -8065,6 +8093,7 @@ $GLOBALS['__options']['chip_reference_prefix'] = 'XT';
 $GLOBALS['__currency'] = 'USD';
 
 $GLOBALS['__referral_rows'][2450] = new Fake_Referral( 2450, 3, '9.00', 'unpaid', 0 );
+$GLOBALS['__referral_meta'][2450]['chip_pending_reference'] = 'XT-R-2450';
 
 $before_keys = array_keys( $GLOBALS['__payout_rows'] ?? array() );
 
@@ -8093,6 +8122,7 @@ $GLOBALS['__options']['chip_reference_prefix'] = 'XT';
 $GLOBALS['__currency'] = 'MYR';
 
 $GLOBALS['__referral_rows'][2451] = new Fake_Referral( 2451, 3, '9.00', 'unpaid', 0 );
+$GLOBALS['__referral_meta'][2451]['chip_pending_reference'] = 'XT-R-2451';
 
 $before_keys = array_keys( $GLOBALS['__payout_rows'] ?? array() );
 
@@ -11662,6 +11692,179 @@ $good = chip_affiliatewp_handle_webhook(
 );
 check( 'a valid signed delivery still passes (no failure recorded)', is_array( $good ) && true === ( $good['response']['handled'] ?? null ) );
 unset( $_SERVER['REMOTE_ADDR'] );
+
+echo "\n== Test 155: security audit 2026-12 regressions ==\n";
+
+// A signed instruction delivery with a budget Event-Type must still apply.
+reset_state();
+$GLOBALS['__options']['chip_payouts']                 = 1;
+$GLOBALS['__options']['chip_webhook_secret']          = 'fixedharnesssecret000000000000000000';
+$GLOBALS['__options']['chip_webhook_public_key_test'] = openssl_pkey_get_details( $pair )['key'];
+$GLOBALS['__options']['chip_test_mode']               = 1;
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]          = new Fake_User( 7, 'affiliate@test.dev' );
+$budget_payout = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 960 ),
+		'amount'        => '8.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][960] = new Fake_Referral( 960, 3, '8.00', 'unpaid', $budget_payout );
+chip_affiliatewp_update_payout_data( $budget_payout, array( 'instruction_id' => 9960, 'reference' => 'XT-PO-' . $budget_payout, 'state' => 'executing', 'mode' => 'test' ) );
+$budget_resp = chip_affiliatewp_handle_webhook(
+	__chip_signed_request(
+		array( 'id' => 9960, 'state' => 'completed', 'reference' => 'XT-PO-' . $budget_payout ),
+		$priv,
+		'budget_allocation_status'
+	)
+);
+check( 'a budget Event-Type does not divert a signed instruction', is_array( $budget_resp ) && true === ( $budget_resp['response']['handled'] ?? null ) );
+check( 'the instruction settles under a budget Event-Type', 'paid' === affwp_get_payout( $budget_payout )->status );
+
+// A stale delivery whose instruction id differs from the recorded one is ignored.
+reset_state();
+$stale_payout = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 961 ),
+		'amount'        => '8.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][961] = new Fake_Referral( 961, 3, '8.00', 'unpaid', $stale_payout );
+$GLOBALS['__referral_rows'][2500] = new Fake_Referral( 2500, 3, '8.00', 'unpaid', $stale_payout );
+chip_affiliatewp_update_payout_data( $stale_payout, array( 'instruction_id' => 2001, 'reference' => 'XT-R-2500-2', 'state' => 'executing', 'mode' => 'test' ) );
+chip_affiliatewp_process_instruction_webhook(
+	array( 'id' => 2000, 'state' => 'completed', 'reference' => 'XT-R-2500-2' ),
+	'test'
+);
+check( 'a stale instruction id does not settle the current payout', 'processing' === affwp_get_payout( $stale_payout )->status );
+check( 'the stale delivery leaves the referral unpaid', 'unpaid' === $GLOBALS['__referral_rows'][961]->status );
+
+// Completed branch skips referrals no longer owned by the payout.
+reset_state();
+$owned_payout = affiliate_wp()->affiliates->payouts->add(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 962, 963 ),
+		'amount'        => '16.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][962] = new Fake_Referral( 962, 3, '8.00', 'unpaid', $owned_payout );
+$GLOBALS['__referral_rows'][963] = new Fake_Referral( 963, 3, '8.00', 'unpaid', 999999 );
+chip_affiliatewp_update_payout_data( $owned_payout, array( 'instruction_id' => 3001, 'state' => 'executing', 'mode' => 'test' ) );
+chip_affiliatewp_apply_instruction( $owned_payout, array( 'id' => 3001, 'state' => 'completed' ) );
+check( 'completed marks the owned referral paid', 'paid' === $GLOBALS['__referral_rows'][962]->status );
+check( 'completed leaves a referral owned by another payout untouched', 'unpaid' === $GLOBALS['__referral_rows'][963]->status );
+
+// The REST route must not register the literal secret suffix.
+reset_state();
+$GLOBALS['__options']['chip_webhook_secret'] = 'fixedharnesssecret000000000000000000';
+$GLOBALS['__rest_routes'] = array();
+chip_affiliatewp_register_rest_route();
+$route_keys = array_keys( $GLOBALS['__rest_routes'] );
+$route_has_secret = false;
+foreach ( $route_keys as $route_key ) {
+	if ( false !== strpos( $route_key, 'fixedharnesssecret000000000000000000' ) ) {
+		$route_has_secret = true;
+	}
+}
+check( 'the webhook REST route does not expose the secret in its registered path', ! $route_has_secret );
+check( 'the webhook REST route uses a secret placeholder', (bool) array_filter( $route_keys, function ( $key ) { return false !== strpos( $key, '(?P<secret>' ); } ) );
+
+// Route secret is read from URL params only, never a body/query param with the same name.
+reset_state();
+$GLOBALS['__options']['chip_webhook_secret']          = 'fixedharnesssecret000000000000000000';
+$GLOBALS['__options']['chip_webhook_public_key_test'] = openssl_pkey_get_details( $pair )['key'];
+$GLOBALS['__options']['chip_test_mode']               = 1;
+
+$route_ok = __chip_signed_request( array( 'id' => 9970, 'state' => 'received', 'reference' => 'XT-PO-99999' ), $priv );
+$route_ok->url_params['secret'] = 'fixedharnesssecret000000000000000000';
+$route_ok->body_params['secret'] = 'wrong-body-secret';
+$route_ok_resp = chip_affiliatewp_handle_webhook_request( $route_ok );
+check( 'the webhook request reads the route secret from URL params only', is_array( $route_ok_resp ) && true === ( $route_ok_resp['response']['handled'] ?? null ) );
+
+$route_bad = __chip_signed_request( array( 'id' => 9971, 'state' => 'received', 'reference' => 'XT-PO-99999' ), $priv );
+$route_bad->url_params['secret'] = 'wrong-route-secret';
+$route_bad_resp = chip_affiliatewp_handle_webhook_request( $route_bad );
+check( 'a wrong route secret returns the same 404', is_wp_error( $route_bad_resp ) && 'rest_no_route' === $route_bad_resp->get_error_code() && 404 === ( $route_bad_resp->get_error_data()['status'] ?? 0 ) );
+
+$route_empty = __chip_signed_request( array( 'id' => 9972, 'state' => 'received', 'reference' => 'XT-PO-99999' ), $priv );
+$route_empty_resp = chip_affiliatewp_handle_webhook_request( $route_empty );
+check( 'an empty route secret returns the same 404', is_wp_error( $route_empty_resp ) && 'rest_no_route' === $route_empty_resp->get_error_code() && 404 === ( $route_empty_resp->get_error_data()['status'] ?? 0 ) );
+
+// Prefix collision: a signed PO reference under our prefix with no recorded ownership must be ignored.
+reset_state();
+$GLOBALS['__options']['chip_webhook_public_key_test'] = openssl_pkey_get_details( $pair )['key'];
+$GLOBALS['__options']['chip_test_mode']               = 1;
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]          = new Fake_User( 7, 'affiliate@test.dev' );
+$collision_payout = affwp_add_payout(
+	array(
+		'affiliate_id'  => 3,
+		'referrals'     => array( 964 ),
+		'amount'        => '8.00',
+		'payout_method' => 'chip',
+		'status'        => 'processing',
+	)
+);
+$GLOBALS['__referral_rows'][964] = new Fake_Referral( 964, 3, '8.00', 'unpaid', $collision_payout );
+$payout_count_before = count( $GLOBALS['__payout_rows'] );
+chip_affiliatewp_handle_webhook(
+	__chip_signed_request( array( 'id' => 9980, 'state' => 'completed', 'reference' => 'XT-PO-' . $collision_payout ), $priv )
+);
+check( 'a prefix-only PO reference with unknown instruction id is ignored', 'processing' === affwp_get_payout( $collision_payout )->status );
+check( 'a prefix-only PO reference creates no payout', count( $GLOBALS['__payout_rows'] ) === $payout_count_before );
+
+$unknown_po = __chip_signed_request( array( 'id' => 9981, 'state' => 'completed', 'reference' => 'XT-PO-999999' ), $priv );
+chip_affiliatewp_handle_webhook( $unknown_po );
+check( 'a prefix-only PO reference to a missing payout is ignored', count( $GLOBALS['__payout_rows'] ) === $payout_count_before );
+
+// Prefix collision: an R delivery for a referral with no pending reference must not create a payout.
+reset_state();
+$GLOBALS['__options']['chip_webhook_public_key_test'] = openssl_pkey_get_details( $pair )['key'];
+$GLOBALS['__options']['chip_test_mode']               = 1;
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]          = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__referral_rows'][971] = new Fake_Referral( 971, 3, '8.00', 'unpaid', 0 );
+$before_r = count( $GLOBALS['__payout_rows'] );
+chip_affiliatewp_handle_webhook(
+	__chip_signed_request( array( 'id' => 9982, 'state' => 'completed', 'reference' => 'XT-R-971' ), $priv )
+);
+check( 'a prefix-only R reference without a pending reference is ignored', 'unpaid' === $GLOBALS['__referral_rows'][971]->status && count( $GLOBALS['__payout_rows'] ) === $before_r );
+
+// Single referral stores chip_pending_reference before POST and clears it after success.
+reset_state();
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]          = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__user_meta'][7]['payment_account_number'] = '157380112229';
+$GLOBALS['__user_meta'][7]['payment_bank_code']      = 'MBBEMYKL';
+$GLOBALS['__chip_bank_lookup_override'] = array( 'id' => 84, 'status' => 'verified', 'reference' => chip_affiliatewp_bank_reference( 3 ) );
+$GLOBALS['__referral_rows'][972] = new Fake_Referral( 972, 3, '8.00', 'unpaid', 0 );
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'POST', 'code' => 500, 'body' => array( 'message' => 'down' ) );
+$failed_pending = chip_affiliatewp_pay_single_referral( 972 );
+check( 'single referral stores chip_pending_reference before POST', 'XT-R-972' === affwp_get_referral_meta( 972, 'chip_pending_reference', true ) );
+
+reset_state();
+$GLOBALS['__affiliates_map'][3] = 7;
+$GLOBALS['__users'][7]          = new Fake_User( 7, 'affiliate@test.dev' );
+$GLOBALS['__user_meta'][7]['payment_account_number'] = '157380112229';
+$GLOBALS['__user_meta'][7]['payment_bank_code']      = 'MBBEMYKL';
+$GLOBALS['__chip_bank_lookup_override'] = array( 'id' => 84, 'status' => 'verified', 'reference' => chip_affiliatewp_bank_reference( 3 ) );
+$GLOBALS['__referral_rows'][973] = new Fake_Referral( 973, 3, '8.00', 'unpaid', 0 );
+$GLOBALS['__http_queue'] = array();
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'GET', 'code' => 200, 'body' => array( 'results' => array() ) );
+$GLOBALS['__http_queue'][] = array( 'match' => '/send/send_instructions', 'method' => 'POST', 'code' => 200, 'body' => array( 'id' => 8010, 'state' => 'executing', 'reference' => 'XT-R-973' ) );
+$single_ok = chip_affiliatewp_pay_single_referral( 973 );
+check( 'single referral success clears chip_pending_reference', true === $single_ok && '' === affwp_get_referral_meta( 973, 'chip_pending_reference', true ) );
 
 echo "PASSES: {$passes}  FAILURES: " . count( $failures ) . "\n";
 if ( $failures ) {

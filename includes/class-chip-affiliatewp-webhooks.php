@@ -642,7 +642,7 @@ function chip_affiliatewp_handle_webhook( $request ) {
 	}
 
 	// Budget allocation events carry no local state to update.
-	if ( 'budget_allocation_status' === $event_type
+	if ( ( 'budget_allocation_status' === $event_type && ! $is_instruction_payload )
 		|| ( ! isset( $payload['state'] ) && isset( $payload['status'] ) ) ) {
 		return rest_ensure_response( array( 'handled' => 'ignored' ) );
 	}
@@ -793,7 +793,8 @@ function chip_affiliatewp_process_locked_instruction_webhook( $payload, $verifie
 	}
 
 	/*
-	 * Reference path: "<prefix>-PO-<payout_id>" or "<prefix>-R-<referral_id>".
+	 * Reference path: "<prefix>-PO-<payout_id>" or "<prefix>-R-<referral_id>",
+	 * optionally with a retry suffix ("-<attempt>").
 	 *
 	 * Ownership is required here, not decorative. References are unique per
 	 * CHIP account rather than per site, so another installation sharing the
@@ -803,46 +804,37 @@ function chip_affiliatewp_process_locked_instruction_webhook( $payload, $verifie
 	 * instruction land on whichever local payout carried the number, marking it
 	 * - and its referral - paid for money this account never sent.
 	 *
-	 * The prefix alone is not a sufficient test, though: it is a setting, and
-	 * the fallback is derived from the site URL, so a merchant can change it
-	 * while a payout is in flight. A payout submitted before the change carries
-	 * the old prefix in the reference CHIP delivers back, and for one whose
-	 * response was lost - so the instruction id was never stored - the reference
-	 * is the only link to it. Requiring the current prefix alone left that
-	 * payout on processing forever.
+	 * The prefix alone is not a sufficient test: it is a setting, and the
+	 * fallback is derived from the site URL, so two sites can share a prefix
+	 * and a merchant can change it while a payout is in flight. A payout
+	 * submitted before the change carries the old prefix in the reference
+	 * CHIP delivers back; the reference we recorded at submission is what
+	 * resolves it, and a prefix collision must not settle someone else's
+	 * instruction.
 	 *
-	 * So a reference counts as ours when it carries the current prefix, or when
-	 * it is exactly the reference the payout it resolves to was submitted
-	 * under. The second cannot match another site: that payout recorded the
-	 * reference at submission, and we are the ones who generated it.
+	 * A reference counts as ours only when it matches the reference the
+	 * payout was submitted under, or when the payout's recorded instruction
+	 * id matches the delivery's instruction id. For a referral with no payout
+	 * yet (the single-referral run whose reply was lost), the submission path
+	 * stores the pending reference on the referral before sending.
 	 */
-	$our_prefix        = chip_affiliatewp_reference_prefix();
-	$reference_is_ours = '' === $our_prefix || 0 === strpos( $reference, $our_prefix . '-' );
-
-	if ( ! $payout_id && preg_match( '/-(PO|R)-(\d+)$/', $reference, $matches ) ) {
+	if ( ! $payout_id && preg_match( '/-(PO|R)-(\d+)(?:-\d+)?$/', $reference, $matches ) ) {
 		if ( 'PO' === $matches[1] ) {
 			$candidate = absint( $matches[2] );
 
-			if ( $reference_is_ours || chip_affiliatewp_payout_reference_matches( $candidate, $reference ) ) {
+			if ( chip_affiliatewp_payout_matches_delivery( $candidate, $reference, $instruction_id ) ) {
 				$payout_id = $candidate;
 			}
 		} else {
 			$referral_id = absint( $matches[2] );
 			$referral    = affwp_get_referral( $referral_id );
 
-			/*
-			 * Ownership for the R path. A referral that already carries a payout
-			 * is checked against it, exactly as the PO path is: that payout
-			 * recorded the reference it was submitted under, so a prefix change
-			 * since then must not strand it. Everything else needs the current
-			 * prefix, because without a payout there is no recorded reference to
-			 * compare against and another site's reference would otherwise
-			 * materialise a payout row from its instruction.
-			 */
-			$owns = $reference_is_ours;
-
-			if ( ! $owns && $referral && ! empty( $referral->payout_id ) ) {
-				$owns = chip_affiliatewp_payout_reference_matches( absint( $referral->payout_id ), $reference );
+			if ( $referral && ! empty( $referral->payout_id ) ) {
+				$owns = chip_affiliatewp_payout_matches_delivery( absint( $referral->payout_id ), $reference, $instruction_id );
+			} elseif ( $referral ) {
+				$owns = chip_affiliatewp_referral_reference_matches( $referral_id, $reference );
+			} else {
+				$owns = false;
 			}
 
 			if ( ! $owns ) {
@@ -918,6 +910,8 @@ function chip_affiliatewp_process_locked_instruction_webhook( $payload, $verifie
 							'last_checked'   => gmdate( 'Y-m-d H:i:s' ),
 						)
 					);
+
+					chip_affiliatewp_clear_pending_reference( (int) $referral->ID );
 				}
 			}
 		}
@@ -989,6 +983,62 @@ function chip_affiliatewp_payout_reference_matches( $payout_id, $reference ) {
 }
 
 /**
+ * Whether a delivery matches a payout by its recorded reference or instruction id.
+ *
+ * @param int    $payout_id     Payout ID parsed from the reference.
+ * @param string $reference     Reference the delivery carries.
+ * @param int    $instruction_id Instruction ID the delivery carries.
+ * @return bool
+ */
+function chip_affiliatewp_payout_matches_delivery( $payout_id, $reference, $instruction_id = 0 ) {
+	if ( chip_affiliatewp_payout_reference_matches( $payout_id, $reference ) ) {
+		return true;
+	}
+
+	$payout_id      = absint( $payout_id );
+	$instruction_id = absint( $instruction_id );
+
+	if ( ! $payout_id || ! $instruction_id ) {
+		return false;
+	}
+
+	$payout = affwp_get_payout( $payout_id );
+
+	if ( ! $payout || 'chip' !== $payout->payout_method ) {
+		return false;
+	}
+
+	$data     = chip_affiliatewp_payout_data( $payout );
+	$recorded = absint( chip_affiliatewp_array_value( $data, 'instruction_id', 0 ) );
+
+	if ( ! $recorded ) {
+		$recorded = absint( $payout->service_id ?? 0 );
+	}
+
+	return $recorded && $recorded === $instruction_id;
+}
+
+/**
+ * Whether a reference is the one a single-referral submission stored before
+ * sending it to CHIP.
+ *
+ * @param int    $referral_id Referral ID.
+ * @param string $reference   Reference from the delivery.
+ * @return bool
+ */
+function chip_affiliatewp_referral_reference_matches( $referral_id, $reference ) {
+	$referral_id = absint( $referral_id );
+
+	if ( ! $referral_id ) {
+		return false;
+	}
+
+	$recorded = (string) affwp_get_referral_meta( $referral_id, 'chip_pending_reference', true );
+
+	return '' !== $recorded && hash_equals( $recorded, (string) $reference );
+}
+
+/**
  * Finds a CHIP payout by its stored send instruction ID.
  *
  * Instruction ids are unique per CHIP account, not globally, so two payouts can
@@ -1051,8 +1101,6 @@ function chip_affiliatewp_find_payout_by_instruction_id( $instruction_id, $mode 
  * @return void
  */
 function chip_affiliatewp_register_rest_route() {
-	$secret_suffix = chip_affiliatewp_webhook_secret();
-
 	register_rest_route(
 		'chip-affiliatewp/v1',
 		'/webhook',
@@ -1065,13 +1113,33 @@ function chip_affiliatewp_register_rest_route() {
 
 	register_rest_route(
 		'chip-affiliatewp/v1',
-		'/webhook/' . $secret_suffix,
+		'/webhook/(?P<secret>[A-Za-z0-9]+)',
 		array(
 			'methods'             => WP_REST_Server::CREATABLE,
-			'callback'            => 'chip_affiliatewp_handle_webhook',
+			'callback'            => 'chip_affiliatewp_handle_webhook_request',
 			'permission_callback' => '__return_true',
 		)
 	);
+}
+
+/**
+ * Verifies the per-site secret in the route before handling a webhook.
+ *
+ * The route is registered with a placeholder so the WordPress REST index does
+ * not disclose the actual secret suffix to anonymous callers.
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return WP_REST_Response|WP_Error
+ */
+function chip_affiliatewp_handle_webhook_request( $request ) {
+	$url_params = $request->get_url_params();
+	$secret     = isset( $url_params['secret'] ) ? (string) $url_params['secret'] : '';
+
+	if ( '' === $secret || ! hash_equals( chip_affiliatewp_webhook_secret(), $secret ) ) {
+		return chip_affiliatewp_handle_webhook_not_found();
+	}
+
+	return chip_affiliatewp_handle_webhook( $request );
 }
 
 /**
