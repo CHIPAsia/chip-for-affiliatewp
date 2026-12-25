@@ -4,7 +4,7 @@ Tags: affiliatewp, affiliates, payouts, chip send, malaysia
 Requires at least: 7.1
 Tested up to: 7.2
 Requires PHP: 7.1
-Stable tag: 1.2.4
+Stable tag: 1.2.5
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -60,16 +60,16 @@ In the CHIP portal under Control → Settings → Applications. The secret key i
 
 == Changelog ==
 
-= 1.2.4 =
-* Security: a payout marked failed could still be holding a live instruction at CHIP, and nothing came back to reconcile it — a retry could then pay the same referral twice. Failed payouts that still carry an instruction are rechecked hourly, and failing a payout never releases a referral a newer payout has already paid.
-* Security: the inbound webhook chose its branch from an unsigned header, so a replayed delivery could be steered into the bank-account branch; the payload's own shape decides now. Repeated failed signature checks from one address are refused with 429 after 30 a minute.
-* Security: the single-referral create path stored CHIP's receipt URL without validating it; every path validates it now, and only https URLs on CHIP's own domains are kept.
-* Fixed: an instruction CHIP no longer holds (404) now fails the payout and releases its referrals instead of requerying forever.
-* Fixed: an oversized Retry-After from the API could silence a path for years — it is capped at an hour, and the rate-limit window is kept per environment (test/live).
-* Fixed: webhook backoff and the generated webhook URL secret were written to memory only, so every admin load re-probed CHIP. They are saved now.
-* Fixed: the bank-account in-use guard ignored failed payouts holding a live instruction, so a replaced account could be deleted under a transfer.
+= 1.2.5 =
+* Security: webhook instruction deliveries are now bound to the payout's recorded instruction id and reference, so a redelivered or replayed event for a superseded attempt cannot fail or settle the current live payout.
+* Security: PO and R webhook references no longer trust the 2-character reference prefix alone; ownership requires the payout's recorded reference/instruction id (or the single-referral pending reference), closing cross-site reference collisions.
+* Security: a completed instruction only marks referrals that are still unpaid, belong to the payout's affiliate, and are not attached to another payout; skipped referral IDs are logged for reconciliation.
+* Security: the webhook route uses a secret placeholder and reads the secret from the URL path only, so the per-site secret is not exposed in the WordPress REST index and a body/query secret cannot override it.
+* Security: an unsigned Event-Type header can no longer divert a signed instruction delivery into the ignored branch.
+* Fixed: single-referral submissions store their pending reference before sending and clear it once the payout owns the referral or the reference is burnt (including lost-response webhook recovery); retry-suffixed references (prefix-PO-id-n, prefix-R-id-n) resolve.
+* Fixed: added RYT Bank (SCCHMYKL) to the supported bank list.
 
 == Upgrade Notice ==
 
-= 1.2.4 =
-Hardens failed-payout reconciliation so a live instruction cannot be lost behind a failed payout, tightens the webhook handler and the stored receipt link, and fixes the retry backoff and rate-limit handling. No settings, keys or payment-method configuration need re-entering.
+= 1.2.5 =
+Hardens webhook ownership and payout state application against stale or cross-site deliveries, hides the webhook path secret from the REST index, and adds RYT Bank to the supported bank list. No settings, keys or payment-method configuration need re-entering.
