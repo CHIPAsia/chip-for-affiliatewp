@@ -9,6 +9,7 @@ tests
 README.md
 AGENTS.md
 CLAUDE.md
+THREAT-MODEL.md
 *.distignore
 .DS_Store
 *.bak

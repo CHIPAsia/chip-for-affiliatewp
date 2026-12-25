@@ -2,7 +2,7 @@
 <!-- threat-model-format: 1 -->
 
 ## System
-CHIP for AffiliateWP is a WordPress plugin that adds CHIP Send as an AffiliateWP payout method for Malaysia. It runs inside a WordPress site with AffiliateWP and lets an operator pay single referrals or batches to affiliates' bank accounts through the CHIP Send API. It exposes an operator settings/payout panel, an affiliate-area bank-details form, Action Scheduler payout jobs and an hourly sweep, and a public REST webhook endpoint with a per-site secret path. There are no repository build or deploy workflows; the repository ships a standalone PHP test harness and a distribution build script.
+CHIP for AffiliateWP is a WordPress plugin that adds CHIP Send as an AffiliateWP payout method for Malaysia. It runs inside a WordPress site with AffiliateWP and lets an operator pay single referrals or batches to affiliates' bank accounts through the CHIP Send API. It exposes an operator settings/payout panel, an affiliate-area bank-details form, Action Scheduler payout jobs and an hourly sweep, and a public REST webhook endpoint with a per-site secret path. The repository has a GitHub Actions CI workflow for PHP syntax checks, the PHP test harness, and PHPCS; no deploy workflow is defined. The repository also ships a standalone PHP test harness and a distribution build script.
 
 ## Principals
 - P1 Unauthenticated visitor or logged-in affiliate: can reach public REST routes and the affiliate area, submit affiliate-area bank details, and observe responses/errors.

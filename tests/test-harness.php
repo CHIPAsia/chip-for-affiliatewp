@@ -11736,9 +11736,10 @@ $stale_payout = affiliate_wp()->affiliates->payouts->add(
 	)
 );
 $GLOBALS['__referral_rows'][961] = new Fake_Referral( 961, 3, '8.00', 'unpaid', $stale_payout );
+$GLOBALS['__referral_rows'][2500] = new Fake_Referral( 2500, 3, '8.00', 'unpaid', $stale_payout );
 chip_affiliatewp_update_payout_data( $stale_payout, array( 'instruction_id' => 2001, 'reference' => 'XT-R-2500-2', 'state' => 'executing', 'mode' => 'test' ) );
 chip_affiliatewp_process_instruction_webhook(
-	array( 'id' => 2000, 'state' => 'completed', 'reference' => 'XT-R-2500' ),
+	array( 'id' => 2000, 'state' => 'completed', 'reference' => 'XT-R-2500-2' ),
 	'test'
 );
 check( 'a stale instruction id does not settle the current payout', 'processing' === affwp_get_payout( $stale_payout )->status );
