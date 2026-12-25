@@ -910,6 +910,8 @@ function chip_affiliatewp_process_locked_instruction_webhook( $payload, $verifie
 							'last_checked'   => gmdate( 'Y-m-d H:i:s' ),
 						)
 					);
+
+					chip_affiliatewp_clear_pending_reference( (int) $referral->ID );
 				}
 			}
 		}
