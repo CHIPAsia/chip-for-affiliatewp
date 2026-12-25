@@ -1134,7 +1134,22 @@ function chip_affiliatewp_apply_instruction( $payout_id, $instruction ) {
 		return false;
 	}
 
-	$data                 = chip_affiliatewp_payout_data( $payout );
+	$data = chip_affiliatewp_payout_data( $payout );
+
+	/*
+	 * Bind a delivery to the instruction this payout currently records.
+	 *
+	 * A stale delivery for a superseded attempt can still resolve to the
+	 * payout by its reference (PO or R) after a retry changed the instruction.
+	 * Its state must not be applied to the newer, live attempt.
+	 */
+	$recorded_instruction_id = absint( chip_affiliatewp_array_value( $data, 'instruction_id', 0 ) );
+	$payload_instruction_id  = absint( chip_affiliatewp_array_value( $instruction, 'id', 0 ) );
+
+	if ( $recorded_instruction_id && $payload_instruction_id && $recorded_instruction_id !== $payload_instruction_id ) {
+		return false;
+	}
+
 	$data['state']        = $state;
 	$data['last_checked'] = gmdate( 'Y-m-d H:i:s' );
 
@@ -1205,6 +1220,20 @@ function chip_affiliatewp_apply_instruction( $payout_id, $instruction ) {
 			);
 
 			foreach ( chip_affiliatewp_payout_referral_ids( $payout ) as $referral_id ) {
+				$referral = affwp_get_referral( $referral_id );
+
+				if ( ! $referral || 'unpaid' !== $referral->status ) {
+					continue;
+				}
+
+				if ( absint( $referral->affiliate_id ) !== absint( $payout->affiliate_id ) ) {
+					continue;
+				}
+
+				if ( ! empty( $referral->payout_id ) && absint( $referral->payout_id ) !== absint( $payout_id ) ) {
+					continue;
+				}
+
 				affwp_set_referral_status( $referral_id, 'paid' );
 			}
 
@@ -2022,6 +2051,10 @@ function chip_affiliatewp_pay_single_referral( $referral_id ) {
 	if ( affiliate_wp()->settings->get( 'chip_send_recipient_receipt' ) ) {
 		$body['send_recipient_receipt'] = true;
 	}
+
+	// Remember the reference before sending: a webhook can arrive before the
+	// instruction response and needs a local record to prove ownership.
+	affwp_update_referral_meta( $referral_id, 'chip_pending_reference', substr( (string) $reference, 0, 40 ) );
 
 	$response = chip_affiliatewp_request( 'POST', '/send/send_instructions', $body, array(), $mode );
 
