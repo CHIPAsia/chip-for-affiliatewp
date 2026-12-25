@@ -3,6 +3,17 @@
 All notable changes to this plugin are recorded here. The readme.txt shipped
 with the plugin carries only the latest release's entries.
 
+= 1.2.5 - 2026-12-25 =
+* Security: webhook instruction deliveries are now bound to the payout's recorded instruction id (with service_id fallback) and reference, so a redelivered or replayed event for a superseded attempt cannot fail or settle the current live payout.
+* Security: ownership for PO and R references no longer trusts the 2-character reference prefix alone; it requires the payout's recorded reference/instruction id or, for a single-referral submission with no payout row yet, the pending reference stored before sending. A colliding prefix on another installation sharing the CHIP Send account can no longer resolve to this site's payout.
+* Security: a completed instruction marks only referrals that are still unpaid, belong to the payout's affiliate, and are not attached to another payout; skipped referral IDs are logged so operators can reconcile a completed CHIP transfer.
+* Security: the webhook route is registered with a secret placeholder and the per-site secret is read from the URL path params only. The literal secret is no longer listed in the WordPress REST index, and a body/query secret cannot override the path or cause a 404.
+* Security: the budget_allocation_status short-circuit is gated on the payload shape, so an unsigned Event-Type header cannot divert a signed instruction delivery into the ignored branch.
+* Fixed: the single-referral pending reference is stored before POST and cleared once the payout owns the referral or the reference is burnt, including lost-response recovery via webhook; uninstall removes it.
+* Fixed: retry-suffixed references (prefix-PO-id-n and prefix-R-id-n) resolve against their payout/referral.
+* Fixed: added RYT Bank (SCCHMYKL) to the supported bank list.
+* Changed: the harness now covers route secret handling, prefix collisions, pending-reference lifecycle and stale-instruction binding (1267 checks); added THREAT-MODEL.md and excluded it from distribution archives.
+
 = 1.2.4 - 2026-12-16 =
 * Security: a payout marked failed can still hold a live instruction at CHIP (the submission timed out after CHIP accepted it). chip_affiliatewp_apply_instruction() reported that combination as terminal, so the requery loop stopped and a missed webhook left the instruction unreconciled — a retry could pay the same referral a second time. It is no longer terminal, and the hourly sweep now requeries failed payouts that still carry an instruction id or service id (never ones with neither: a failed payout is never resubmitted by the sweep).
 * Security: failing a payout releases its referrals with affwp_set_referral_status( rid, 'unpaid' ), which reverses the affiliate's earnings on a referral that is already paid. A payout can now be failed more than once (the sweep above requeries failed rows), so the release loop skips referrals that are paid or attached to a different payout.
