@@ -793,7 +793,8 @@ function chip_affiliatewp_process_locked_instruction_webhook( $payload, $verifie
 	}
 
 	/*
-	 * Reference path: "<prefix>-PO-<payout_id>" or "<prefix>-R-<referral_id>".
+	 * Reference path: "<prefix>-PO-<payout_id>" or "<prefix>-R-<referral_id>",
+	 * optionally with a retry suffix ("-<attempt>").
 	 *
 	 * Ownership is required here, not decorative. References are unique per
 	 * CHIP account rather than per site, so another installation sharing the
@@ -817,7 +818,7 @@ function chip_affiliatewp_process_locked_instruction_webhook( $payload, $verifie
 	 * yet (the single-referral run whose reply was lost), the submission path
 	 * stores the pending reference on the referral before sending.
 	 */
-	if ( ! $payout_id && preg_match( '/-(PO|R)-(\d+)$/', $reference, $matches ) ) {
+	if ( ! $payout_id && preg_match( '/-(PO|R)-(\d+)(?:-\d+)?$/', $reference, $matches ) ) {
 		if ( 'PO' === $matches[1] ) {
 			$candidate = absint( $matches[2] );
 
@@ -1129,7 +1130,8 @@ function chip_affiliatewp_register_rest_route() {
  * @return WP_REST_Response|WP_Error
  */
 function chip_affiliatewp_handle_webhook_request( $request ) {
-	$secret = (string) $request->get_param( 'secret' );
+	$url_params = $request->get_url_params();
+	$secret     = isset( $url_params['secret'] ) ? (string) $url_params['secret'] : '';
 
 	if ( '' === $secret || ! hash_equals( chip_affiliatewp_webhook_secret(), $secret ) ) {
 		return chip_affiliatewp_handle_webhook_not_found();
